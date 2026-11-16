@@ -1,0 +1,160 @@
+# @neural-maps/web
+
+Independent JavaScript/TypeScript renderer for Neural Maps. Its runtime dependency is `@neural-maps/core`; production source uses that package's public exports. Core source is not duplicated in this repository.
+
+Web owns SVG/Canvas rendering, pointer/touch/keyboard interaction, DOM lifecycle and SVG/CSV/PNG export. Prepared source geometry, camera math and picking stay in Core. Angular is an optional adapter in another repository; Web does not depend on it or on Neural Charts.
+
+```ts
+import {createMap, prepareMap, preparePointLayer} from '@neural-maps/web';
+const geographic = prepareMap(input, {idProperty: 'code', source});
+const points = preparePointLayer([
+  {id: 'madrid', name: 'Madrid', coordinate: [-3.7038, 40.4168], value: 50},
+], {id: 'cities', type: 'bubble'});
+if (geographic.status === 'ok' && points.status === 'ok') {
+  const result = createMap(document.querySelector<HTMLElement>('#map')!, geographic.value, {
+    pointLayers: [points.value], pointRenderer: 'auto',
+    onPointSelect: point => console.log(point.id),
+  });
+  // Dispose result.value.destroy() when its owning view is removed.
+}
+```
+
+Canvas is selected automatically at 2,000 visible drawing items and falls back to SVG if a 2D context is unavailable. Server/export SVG uses the same Core scene. `exportPointsCsv()` includes original offscreen and clustered point rows. Physical-device, real-browser and screen-reader acceptance remain pending; current integration checks use Node/linkedom and mocked Canvas.
+
+## Additional local APIs
+
+- `prepareAreaLayer` and `prepareGeoHeatmapLayer` provide independent areas and explicitly derived measurement cells. `prepareTileLayer` provides four cartogram shapes; grid positions are not administrative boundaries.
+- Point layers accept grid, k-means, optimized k-means, automatic and custom clustering. Membership stays attached to the original data; cluster activation fits the original members. `prepareRegionBubbleLayer` anchors measurements inside source regions and reports unmatched IDs.
+- `prepareFlowLayer` accepts coordinate or point-ID endpoints and arrow/mushroom terminals. Flow links are schematic quadratic curves. Core picking follows the actual curve even at high zoom; live linked endpoint updates remain pending.
+- `setView`, `fitBounds`, configured `zoomLimits`, named layer legends, `setLayerVisibility`, `captureState` and `restoreState` share the same source ownership. Hidden series retain their originals and exports.
+- `createProjection` and `registerProjection` are reexported from Core. Globe rotation and clipping use Core rather than browser-specific geometry.
+
+`createDrilldown(controller, {root, levels?, load?, onChange?, onError?})` is an optional navigator. Each level supplies an actual prepared source and explicit `links: {sourceFeatureId: childLevelId}`. A loader receives `{signal, from, featureId}`; cancelled/stale loads cannot replace the map. `drillFeature`, `drillTo`, `drillUp(index?)` and `getState().path` support breadcrumbs. Returning restores the latest parent camera, selection and options. Destroying the map cancels pending navigation. The engine infers no administrative hierarchy. Do not independently replace the controller source while a navigator owns it; reset/recreate the navigator for a new root. Animation remains pending.
+
+For XYZ backgrounds, `prepareRasterLayer` requires a URL template and explicit source metadata; use `projection: 'mercator'` and `rasterLayers: [layer]`. Web reuses visible SVG images, aligns them during affine gesture previews, reports `onRasterTileEvent`, displays linked attribution and releases retired images/listeners. Browser HTTP/image caching owns resource reuse; a separate offline/LRU cache and level transitions are not implemented. Provider conditions, API keys and access policies belong to the caller/provider adapter.
+
+SVG exports preserve external tile references and attribution. PNG export embeds CORS-loaded images before rasterizing the SVG, uses at most six simultaneous tile decodes and fails on missing/CORS-blocked images. Temporary tile canvases are released. This path has mocked-image/Canvas tests; real browser/provider acceptance is still pending. The local showcase defaults to technical fixture tiles and offers an explicit OpenStreetMap selection.
+
+`parseCsv` and `readMapCsv` are reexported from Core. `readHtmlTable(element)` reads immutable cell text from an existing table without interpreting its markup. Header, row/column/text budgets and rectangular shape are checked; merged/nested tables require explicit caller mapping. The CSV showcase supports editable text, mapped columns, alternate delimiters, decimal comma, unmatched-key reporting and atomic rejection of invalid input.
+
+`createDataLoader(controller, {load, intervalMs?, autoStart?, onState?, onError?})` is an optional measurement acquisition owner. `load({signal, data})` returns an array of `MapDatum`; Core validates it before committing. New refreshes abort old requests; stale results, invalid rows and geometry replacements cannot overwrite the current view. `refresh`, `start`, `stop`, `destroy` and `getState` support manual or periodic acquisition. Polling starts its next interval only after settlement, at a minimum interval of 250 ms. Stopping before automatic startup prevents a load; destroying the map aborts and disposes the loader. The library adds no service-specific network client. Connect spreadsheet/HTTP clients through the loading callback.
+
+## Insets, labels and tooltips
+
+Use `insets` to display territories in independent views while retaining their original source identities. Each view owns SVG/Canvas surfaces and pan/pinch/keyboard navigation. `setInsetView`, `setInsetCamera`, `zoomBy(factor, viewId)` and `resetView(viewId)` address a child camera. An explicit inset `camera` is controlled: `onInsetCameraChange(id, camera)` proposes changes. Compatible uncontrolled cameras survive data refreshes/resizes and snapshots. Source exports contain originals once. SVG/PNG serialization includes the child scenes; geographic routes between separate views still need defined cross-view behavior.
+
+`showLabels` enables region/tile labels. `labels` adds `kinds` and `layers` overrides, plain-text `formatter(context)`, priorities, positions, offsets, font/halo styles and collision budgets. Null/false suppresses a label. Default limits are 10,000 candidates and 1,000 placed labels per view; dense point labels use bounded random access rather than materializing all point objects. `getMapLabels(frame, options, viewId)` exposes accepted labels and budget flags. Exact host text metrics are optional; default estimates cannot certify font-specific pixel collisions. Rotation, connectors, rich text runs and adaptive contrast remain open.
+
+`tooltip` supports `position: 'pointer' | 'point' | 'fixed'`, fixed corners, offsets, width and tap policies. Its formatter receives a typed `MapItemContext` with the source ID, value, kind, layer and view plus the corresponding region/point/route/tile/marker. Return text or `{title, lines}`, or null/false to hide. Content is inserted through text nodes. Keyboard focus and taps use anchored content; descriptions are removed when hidden/destroyed. Shared multi-layer tooltip contents and interactive custom slots remain open. Browser/mobile and screen-reader validation is still required.
+
+## Point symbols
+
+Point layers accept `symbol` and `rotation` defaults plus per-point overrides. Symbols are `circle`, `square`, `diamond`, `triangle`, `triangle-down`, `cross` and `star`; rotations accept degrees in [-360, 360]. All shapes fit within the configured radius and keep their pixel size on camera zoom. Cached immutable unit polygons drive SVG paths, streamed Canvas vertices and contour picking. Circles keep their native drawing fast path; cluster glyphs remain circles. Source coordinates, IDs and memberships remain unchanged. Image markers, custom factories and complete per-point styles are still pending.
+
+Canvas drawing reuses each symbol polygon across consecutive points and streams vertices without allocating per-vertex tuples. Each bitmap is bounded to 16,777,216 pixels and an 8,192-pixel side; large logical views reduce raster resolution. Insets allocate against their displayed size rather than their virtual layout size. Geographic data, picking coordinates and vector exports retain their original precision.
+
+## Optional point editing and linked updates
+
+`createPointEditor(controller, {onCommit, layers?, axis?, bounds?, snap?, constrain?, onPreview?, onCancel?})` attaches one optional editor to the Web owner. It previews a single glyph and emits an immutable `PointEditProposal`; it never mutates source points itself. Apply accepted proposals with `patchPointLayer(previous, [{id, coordinate}])` or by preparing a replacement point layer. Value/style patches reuse Core projection and spatial caches; coordinate patches currently rebuild the index when planned. `updatePointLayer(controller, replacement)` replaces an existing source and rebinds its ID-based flows in one transaction, preserving the other point layers. Set `rebindFlows: false` explicitly when retaining previously resolved routes. Invalid/dangling links leave the current scene unchanged.
+
+Dragging has a movement threshold, skips clusters and can be limited to layers and one coordinate axis. Snap spacing is in degrees; geographic bounds can cross the antimeridian. A constraint can return adjusted coordinates or null. The original view owns coordinate conversion; dragging across another inset field is ignored. Scene replacement, cancellation, multitouch and destruction release the preview/capture. Touch respects the map's page-scrolling mode. Real browser pointer capture and mobile gesture acceptance remain pending; current tests use Node/linkedom.
+
+The module follows the map's destruction lifecycle. Its controller also supports `cancel()` and `destroy()`. `MapController.getElement()` exposes the owned Web root for optional integration modules; `hideTooltip()` clears transient hover content without changing the scene. Angular applications can attach the editor through `mapReady` and apply proposals through signals; the showcase includes a strict-template example.
+
+## Color legends
+
+`showLegend` now enables scalar legends for measured regions and visible area/tile layers as well as layer controls. `colorLegend: false` hides only scalar legends. `colorLegend` configures `orientation`, corner `position`, width/length, title, numeric `formatValue`, explicit `tickValues` or automatic `tickCount`, missing-data swatches and class `pageSize`. `regions` and `layers[id]` override rules independently. Gradient palettes and class precedence come from the same Core compiler that colors the geometry; reversed gradients, logarithmic scales and constant domains therefore match the displayed data.
+
+`getColorLegends(frame, options)` exposes immutable legend primitives and original layer contexts. Numeric label density is limited by the own collision planner; default labels use compact scientific notation for extreme magnitudes. Native pagination calls `setColorLegendPage(id, page)` and emits `onColorLegendPageChange(context, page)` without removing source regions/measurements. Pages survive state snapshots. Hidden layers remove their associated scalar legend.
+
+Map SVG/PNG includes legends inside their map viewport. Long stacks can scroll in Web and are cropped to the map viewport in map exports; `exportColorLegendSvg()` or the DOM-free `renderColorLegendsSvg(frame, options)` exports the complete legend stack for the configured current class pages. `maxLegends` defaults to eight, with an explicit remaining-scale count. Shared named axes, category keys, patterns, class filtering, exact host-font layout and full browser/RTL acceptance remain open.
+
+## Anchored annotations
+
+`prepareAnnotationLayer(data, {id, name?, enabled?, maxAnnotations?})` creates an immutable overlay layer. Add it through `annotationLayers`. Labels with connectors, circles, rectangles, polylines and polygons use explicit Core anchors: coordinates, regions, points, areas, tiles, routes or view-local screen pixels. They retain their own IDs and never create map features. Input geometry/style objects remain mutable; the prepared models capture only recognized fields.
+
+`getMapAnnotations(frame, options)` reports planned items, original counts and unresolved anchors. Entity IDs resolve to existing visible objects; absent/hidden entities do not become fictional anchors. Map items follow their view's camera; screen notes stay fixed during camera previews. Live vector overlays sit above point Canvas, matching SVG exports. Mixed-view paths remain unresolved, and a single shape cannot mix map and screen anchors. Labels use deterministic font estimates; full editing/rotation/custom shape controls remain open.
+
+`onAnnotationSelect(item)` receives the original layer/item identity and resolved anchors. Annotation controls take priority over points underneath. Without a callback, annotations remain descriptive overlays. `exportAnnotationsJson()` preserves every source annotation, including disabled/unresolved records; `readAnnotationsJson(text, {maxCharacters?})` imports this bounded schema through the same validators. Parent annotations restore after drilldown; child levels configure their own layers. Angular fallback uses the same primitives and `annotationSelect` output.
+
+## Optional sonification
+
+Map lifecycle and integration events are documented in [docs/EVENTS.md](docs/EVENTS.md). `onEvent` observes the initial mount; `controller.subscribe(listener, {types})` attaches independently owned observers that survive source changes. Angular forwards them through `(mapEvent)`.
+
+`createSonification(controller, options)` plans an immutable Core score without creating audio or timers. Its source is the map's original regions by default, or `{type: 'points' | 'areas' | 'tiles' | 'routes', layerId}`. Point sources retain every original behind clusters; area sources use actual source identities and exclude unmatched measurements. Zero remains a measurement, while nulls can be skipped or timed as rests. Core timeline options make sampling and note/duration budgets explicit.
+
+Only `play()` or `resume()` starts Web Audio. The owner provides `pause()`, `stop()`, `destroy()`, `getState()` and `getTimeline()`, with `onNote`, `onState` and diagnostic callbacks. Notes use oscillator/gain fades and a stereo panner when available; volume defaults to 0.2 and pan to the center. Supported waveforms are sine, square, sawtooth and triangle. A caller-supplied `AudioContext` is never closed or suspended by this module. Own contexts close on destruction, including map destruction.
+
+Playback watches original source identity/measurements, preserves camera/style changes, and cancels stale asynchronous starts. A blocked audio resume has a ten-second bound. A delayed scheduling loop pauses at the next unplayed measurement rather than compressing missed notes into a burst. Browser timer delays can delay callbacks; physical-device latency and assistive-technology acceptance remain pending. Current coverage uses mocked AudioContext and clocks; this is a basic numerical-tone adapter, without speech, instrument libraries or synchronized multi-track composition.
+
+## Local development
+
+The root `package.json` is the library's release manifest. `development/` is a private npm project for build/test tools and local sibling packages; it is excluded from library archives. This keeps unpublished local package paths out of runtime dependencies. Its lockfile is committed only when the user authorizes versioning; dependency installation does not publish anything.
+
+Use Node.js 24.15+ (or a version supported by Angular 22 when working on Angular).
+
+```sh
+npm run setup
+npm run check
+```
+
+`setup` installs the locked development dependencies and links root `node_modules` to that private directory. `check` compiles, verifies available tests and creates an npm archive under ignored `artifacts/`; it does not publish. The generated `dist/`, dependency directories and archives are ignored by Git.
+
+The libraries are experimental 0.0.2 snapshots, not complete Highcharts Maps parity. Current user authorization permits local work only: no commits, remote creation, pushes, npm publication or showcase deployment without explicit permission.
+
+Before setup, place `neural-maps-core` next to this repository. Build/check Core first. The development lockfile links that local package while the root runtime manifest retains its release version.
+
+```sh
+npm --prefix ../neural-maps-core run setup
+npm --prefix ../neural-maps-core run check
+npm run setup
+npm run check
+npm run benchmark:points
+```
+
+The private showcase is independent at `../sites/neural-maps-showcase`:
+
+```sh
+npm run bundle:showcase
+npm run check:showcase
+```
+
+These commands update/check only the local showcase vendor bundle; they do not deploy or push. The showcase can also build from its existing vendor bundle without these repositories. The functional parity inventory and source provenance are maintained by Core. The former monorepo is retained only for history.
+
+MIT, copyright 2026 Pedro Moreno Trujillo.
+
+The Web entry point also exports `exportSonificationMidi(timeline, options)` from Core. Export `player.getTimeline()` to MIDI without starting playback; the showcase includes this download. This exports MIDI events, not rendered audio.
+
+Size legends use `bubbleLegend` with rules per original point layer. `getBubbleLegends` exposes the shared scene; `renderBubbleLegendsSvg` and `controller.exportBubbleLegendSvg()` export it independently. Each inset has its own reference panel in composed display units. Clusters retain the original size domain and are explicitly identified as aggregates with another size rule.
+
+See [docs/EXPORTS.md](docs/EXPORTS.md) for bounded PNG/JPEG/WebP/PDF exports, printing, fullscreen, CORS and browser acceptance limits.
+
+## Original data exports
+
+`buildMapDataTable(controller, {source})` creates an immutable typed table from original regions, points, areas, tiles or routes. A layer source can specify `layerId`; otherwise it includes all its configured layers, including hidden layers and originals behind clusters or outside the viewport. IDs and route coordinates remain original. Unknown region measurements become explicitly unmatched rows rather than geography; `includeUnmatched: false` omits those rows. Region bubbles without a geographic anchor retain their source record and report an unavailable position. The `availability` column distinguishes measured zero, explicit null and absent measurements.
+
+`exportMapData(controller, {format, source})` returns `{content, mimeType, extension, rowCount, columnCount}` inside a `MapResult`, without creating DOM, downloading files or changing the map. Formats are `html`, `spreadsheet-xml`, `json` and `columnar-json`. The standalone serializers are `renderMapDataHtml(table)`, `renderMapSpreadsheetXml(table)` and `renderMapDataJson(table, {layout: 'rows' | 'columns', pretty?})`.
+
+HTML escapes markup and quotes formula-like text for spreadsheet HTML imports; JSON retains the original text and primitive types. Spreadsheet export is actual SpreadsheetML XML 2003 with an `.xml` extension and `application/xml;charset=utf-8`, suitable for compatible spreadsheet applications. It is not XLS or XLSX. Text cells remain typed strings without formulas, including IDs with leading zeros. Numbers requiring more precision or range than Excel supports become text cells to preserve their original decimal representation. Unsupported XML characters produce a diagnostic. Sheets split after 65,535 data rows by default; `rowsPerSheet` and `worksheetName` configure that output.
+
+All formats enforce explicit row, cell and character budgets and fail without truncating records. Defaults are 100,000 rows, 2,000,000 cells and 16,000,000 characters; options can raise these within hard limits. Serialization is synchronous and returns a complete bounded string. JSON has the richest portable type/metadata representation; document output does not include arbitrary feature properties, map geometry or application-specific objects.
+
+## Sonification navigation, cues and explicit speech
+
+Sonification owners support `seek(ms)`, `playPoint(originalId)`, `playEvent(index)`, `stepPrevious()` and `stepNext()`. These preserve the original timeline and report `activeSourceId`/`activeEventIndex`; a skipped or sampled-out ID produces a diagnostic. Seeking a paused/idle score stays silent, while seeking during playback continues from that position. Event navigation plays only that event, including a rest, then finishes. Steps do not wrap at either end. An initial step selects the first event. `play()` still prepares a new score from the current original source. `followSelection: true` selects only actual region IDs for the map source; other sources remain available through `onNote`.
+
+Optional `earcons` contain at most sixteen rules `{id, when(event), frequency, volume?, waveform?, durationMs?, pan?}`. Predicates run at actual note announcement, including timed rests, after explicit playback. Cues use the same fades, panning and teardown as notes. At most sixteen cue voices may sound concurrently; exceeding that budget stops playback with a diagnostic. Cues stop with the score or the selected event, so they cannot extend the original timeline. There are no audio effects at construction.
+
+`createSonificationSpeech({synthesis, ownership: 'exclusive', createUtterance, ...})` is a separate opt-in owner with explicit `speak(originalEvent)`, `stop()`, `destroy()` and `getState()`. It requires an injected speech provider and a factory returning a fresh utterance; construction neither creates utterances nor speaks. A formatter can supply bounded context, with language/rate/pitch/volume controls and a default fifteen-second duration budget. New requests replace only this owner's active speech, and stale callbacks cannot finish a replacement.
+
+Native `SpeechSynthesis` has no API to cancel an individual utterance. Consequently the application must reserve the supplied queue exclusively for this owner and must not enqueue unrelated speech on it while reserved. Shared ownership and a provider that is already speaking/pending are rejected. If the idle owner detects foreign queued speech, it returns a diagnostic without cancelling it. Cancellation is called only while this owner has an active utterance; destruction releases the reservation. This exclusive-queue contract cannot protect unrelated speech enqueued externally in violation of that reservation. The module does not attach automatic speech to map selection or playback; applications choose explicit user-triggered integration. Browser voices, user activation policies and physical-device acceptance still require browser validation.
+
+## Published Google Sheets CSV
+
+`createPublicSheetLoader(controller, {url, csv?, intervalMs?, ...})` adapts a sheet explicitly published as CSV to the existing measurement loader. Its only accepted endpoint is `https://docs.google.com/spreadsheets/d/e/2PACX-…/pub?gid=0&single=true&output=csv`, using the published ID and worksheet `gid` copied from the publication settings. It does not access private document URLs, Google accounts, OAuth, API keys or Google SDKs. Publication and browser CORS access remain requirements; unpublishing or restricting the sheet makes acquisition fail.
+
+Construction never requests data. Call `refresh()` once, or `start()` to load and enable the configured polling interval. `stop()` aborts pending work and removes polling timers; map destruction destroys the loader. Existing `createDataLoader` semantics prevent overlapping polls, give the latest refresh priority and reject results if the source geography changed. Acquisition failures preserve current measurements. Browser requests omit credentials and referrers, accept CSV, and default to `cache: 'no-cache'`; an injected `fetch` and another supported browser cache policy are optional.
+
+`csv` uses Core `readMapCsv` options: `idColumn`, `valueColumn`, `mapKey`, `delimiter`, `header`, `decimalPoint`, and parser budgets. IDs remain text, empty measurement fields become null, and numeric zero remains zero. Dates, localized thousands separators, booleans and textual null tokens are not guessed. Only matches to existing source geography are applied. `createPublicSheetSource(options).value.load({data, signal?})` provides the lower-level `MapResult<CsvMapData>` with the original parsed table and `unmatchedKeys`, so applications can inspect unmapped rows without creating regions.
+
+Responses must declare UTF-8 CSV and provide a readable byte stream. Defaults enforce 8 MiB, 15 seconds and the Core CSV parsing budgets; hard maxima are 64 MiB and 120 seconds. Streaming byte/character limits, unsupported text controls, invalid CSV and non-CSV account pages produce diagnostics. Abort and timeout settle even if injected acquisition ignores its signal. Diagnostics omit URLs, response bodies and underlying fetch exception text. Tests use injected local responses; Google availability and device/browser CORS acceptance require validation with an explicitly supplied published sheet.

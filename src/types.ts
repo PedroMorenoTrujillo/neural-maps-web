@@ -1,0 +1,153 @@
+import type {MapCamera,MapDatum,MapFrame,MapMarker,MapRegion,MapResult,PreparedMap,ProjectionInput,PreparedPointLayer,PlannedPoint,PlannedMarker,ColorScale,PreparedRouteLayer,PlannedRoute,PreparedAreaLayer,AreaHit,PreparedTileLayer,TilePoint,Position,Bounds,FitBoundsOptions,PreparedRasterLayer,RasterTile,MapInsetOptions,XY,LabelPosition,PlacedLabel} from '@neural-maps/core';
+export type MapItemKind='region'|'area'|'tile'|'point'|'bubble'|'cluster'|'route'|'marker';
+export type MapItemContext=Readonly<{id:string;name:string;value:number|null;viewId:string;layerId?:string}>&(
+  |Readonly<{kind:'region'|'area';feature:MapRegion}>
+  |Readonly<{kind:'point'|'bubble'|'cluster';point:PlannedPoint}>
+  |Readonly<{kind:'tile';tile:TilePoint}>
+  |Readonly<{kind:'route';route:PlannedRoute}>
+  |Readonly<{kind:'marker';marker:PlannedMarker}>
+);
+export interface MapLabelRule {
+  readonly enabled?:boolean;readonly fontSize?:number;readonly lineHeight?:number;
+  readonly color?:string;readonly haloColor?:string;readonly haloWidth?:number;readonly fontFamily?:string;
+  readonly positions?:readonly LabelPosition[];readonly offset?:XY;readonly distance?:number;
+  readonly priority?:number|((context:MapItemContext)=>number);
+  /** Plain text, including newlines. Null/false hides the label. */
+  readonly formatter?:(context:MapItemContext)=>string|null|false;
+}
+export interface MapLabelOptions extends MapLabelRule {
+  readonly kinds?:Readonly<Partial<Record<MapItemKind,MapLabelRule|boolean>>>;
+  readonly layers?:Readonly<Record<string,MapLabelRule|boolean>>;
+  readonly maxCandidates?:number;readonly maxLabels?:number;readonly padding?:number;
+  readonly allowOverlap?:boolean;readonly allowOutside?:boolean;
+  readonly measureText?:(text:string,fontSize:number)=>number;
+}
+export interface MapLabel extends PlacedLabel {readonly context:MapItemContext;readonly color:string;readonly haloColor:string;readonly haloWidth:number;readonly fontFamily:string;}
+export interface MapLabelScene {readonly labels:readonly MapLabel[];readonly candidateCount:number;readonly rejectedCount:number;readonly limitReached:boolean;readonly candidateLimitReached:boolean;}
+export interface TooltipContent {readonly title?:string;readonly lines:readonly string[];}
+export interface MapTooltipOptions {
+  readonly enabled?:boolean;readonly position?:'pointer'|'point'|'fixed';readonly fixedPosition?:'top-left'|'top-right'|'bottom-left'|'bottom-right';
+  readonly offset?:number;readonly maxWidth?:number;readonly touch?:boolean;
+  /** Text or structured text only. Returning null/false suppresses the tooltip. */
+  readonly formatter?:(context:MapItemContext)=>string|TooltipContent|null|false;
+}
+export interface RasterTileEvent {readonly layerId:string;readonly tile:RasterTile;readonly status:'loaded'|'error';}
+export interface MapColorLegendContext {readonly kind:'map'|'area'|'tile';readonly layerId:string|undefined;readonly name:string;}
+export interface MapColorLegendRule {
+  readonly enabled?:boolean;readonly title?:string;readonly tickCount?:number;readonly tickValues?:readonly number[];
+  readonly formatValue?:(value:number,context:MapColorLegendContext)=>string;
+  readonly showMissing?:boolean;readonly missingLabel?:string;readonly page?:number;readonly pageSize?:number;
+}
+export interface MapColorLegendOptions extends MapColorLegendRule {
+  readonly orientation?:'horizontal'|'vertical';readonly position?:'top-left'|'top-right'|'bottom-left'|'bottom-right';
+  readonly width?:number;readonly length?:number;readonly fontSize?:number;readonly maxLegends?:number;
+  readonly background?:string;readonly textColor?:string;readonly borderColor?:string;
+  readonly regions?:MapColorLegendRule|false;readonly layers?:Readonly<Record<string,MapColorLegendRule|false>>;
+}
+export interface ColorLegendText {readonly x:number;readonly y:number;readonly text:string;readonly anchor:'start'|'middle'|'end';readonly bold:boolean;}
+export interface ColorLegendRect {readonly x:number;readonly y:number;readonly width:number;readonly height:number;readonly fill:string;readonly stroke:string|undefined;}
+export interface ColorLegendLine {readonly x1:number;readonly y1:number;readonly x2:number;readonly y2:number;}
+export interface MapColorLegendPanel {
+  readonly id:string;readonly context:MapColorLegendContext;readonly title:string;readonly width:number;readonly height:number;readonly y:number;
+  readonly description:import('@neural-maps/core').ColorScaleDescription;
+  readonly texts:readonly ColorLegendText[];readonly rects:readonly ColorLegendRect[];readonly lines:readonly ColorLegendLine[];
+  readonly gradient:Readonly<{x:number;y:number;width:number;height:number;orientation:'horizontal'|'vertical'}>|undefined;
+  readonly page:number;readonly pageCount:number;readonly classCount:number;
+}
+export interface MapColorLegendScene {
+  readonly panels:readonly MapColorLegendPanel[];readonly width:number;readonly height:number;readonly hiddenCount:number;
+  readonly fontSize:number;readonly textColor:string;readonly borderColor:string;
+}
+export interface AnnotationStyle {readonly fill?:string;readonly stroke?:string;readonly strokeWidth?:number;readonly opacity?:number;readonly dash?:readonly number[];}
+interface AnnotationBase {readonly id:string;readonly name?:string;readonly offset?:XY;readonly interactive?:boolean;readonly style?:AnnotationStyle;}
+export type MapAnnotation=(AnnotationBase&Readonly<{kind:'label';anchor:import('@neural-maps/core').MapAnchor;text:string;color?:string;fontSize?:number;fontFamily?:string;padding?:number;radius?:number;align?:'left'|'center'|'right';verticalAlign?:'top'|'middle'|'bottom';connector?:boolean}>)
+  |(AnnotationBase&Readonly<{kind:'circle';anchor:import('@neural-maps/core').MapAnchor;radius:number}>)
+  |(AnnotationBase&Readonly<{kind:'rectangle';anchor:import('@neural-maps/core').MapAnchor;width:number;height:number;radius?:number}>)
+  |(AnnotationBase&Readonly<{kind:'polyline';anchors:readonly import('@neural-maps/core').MapAnchor[]}>)
+  |(AnnotationBase&Readonly<{kind:'polygon';anchors:readonly import('@neural-maps/core').MapAnchor[]}>);
+export interface PreparedAnnotation {
+  readonly id:string;readonly name:string;readonly kind:MapAnnotation['kind'];readonly anchors:readonly import('@neural-maps/core').MapAnchor[];
+  readonly offset:XY;readonly interactive:boolean;readonly style:Required<AnnotationStyle>;readonly space:'map'|'screen';
+  readonly text:string;readonly color:string;readonly fontSize:number;readonly fontFamily:string;readonly padding:number;
+  readonly radius:number;readonly width:number;readonly height:number;readonly align:'left'|'center'|'right';readonly verticalAlign:'top'|'middle'|'bottom';readonly connector:boolean;
+}
+export interface PreparedAnnotationLayer {readonly schema:'neural-map-annotations/1';readonly id:string;readonly name:string;readonly enabled:boolean;readonly annotations:readonly PreparedAnnotation[];}
+export interface AnnotationLayerOptions {readonly id:string;readonly name?:string;readonly enabled?:boolean;readonly maxAnnotations?:number;}
+export interface PlannedAnnotation {
+  readonly layerId:string;readonly id:string;readonly name:string;readonly viewId:string;readonly space:'map'|'screen';readonly source:PreparedAnnotation;
+  readonly anchors:readonly import('@neural-maps/core').ResolvedMapAnchor[];readonly bounds:Bounds;readonly path:string;
+  readonly rectangle:Readonly<{x:number;y:number;width:number;height:number;radius:number}>|undefined;
+  readonly ellipse:Readonly<{cx:number;cy:number;rx:number;ry:number}>|undefined;readonly texts:readonly Readonly<{x:number;y:number;text:string}>[];
+}
+export interface MapAnnotationScene {readonly items:readonly PlannedAnnotation[];readonly totalCount:number;readonly hiddenCount:number;readonly unresolved:readonly Readonly<{layerId:string;id:string;reason:'anchor-unavailable'|'mixed-views'}>[];}
+export interface MapOptions {
+  readonly patterns?:import('./patterns.js').MapPatternOptions|import('./patterns.js').PreparedMapPatterns|false;
+  readonly navigation?:import('./navigation.js').MapNavigationOptions;
+  readonly bubbleLegend?:import('./bubble-legends.js').MapBubbleLegendOptions|false;
+  readonly onEvent?:(event:import('./events.js').MapEvent)=>void;
+  readonly onEventError?:(diagnostic:import('./events.js').MapEventDiagnostic)=>void;
+  readonly annotationLayers?:readonly PreparedAnnotationLayer[];readonly onAnnotationSelect?:(annotation:PlannedAnnotation)=>void;
+  readonly colorLegend?:MapColorLegendOptions|false;readonly onColorLegendPageChange?:(context:MapColorLegendContext,page:number)=>void;
+  readonly labels?:MapLabelOptions;readonly tooltip?:MapTooltipOptions;
+  readonly viewBounds?:Bounds;
+  readonly insets?:readonly MapInsetOptions[];readonly onInsetCameraChange?:(id:string,camera:MapCamera)=>void;
+  readonly rasterLayers?:readonly PreparedRasterLayer[];readonly onRasterTileEvent?:(event:RasterTileEvent)=>void;
+  readonly hiddenLayers?:readonly string[];readonly showLegend?:boolean;readonly legendPosition?:'bottom-left'|'top-right';readonly layerLabels?:Readonly<Record<string,string>>;readonly onLayerVisibilityChange?:(hiddenLayers:readonly string[])=>void;
+  readonly width?:number;readonly height?:number;readonly projection?:ProjectionInput;readonly title?:string;readonly description?:string;
+  readonly tileLayers?:readonly PreparedTileLayer[];readonly onTileSelect?:(tile:TilePoint)=>void;
+  readonly areaLayers?:readonly PreparedAreaLayer[];readonly selectedArea?:Readonly<{layerId:string;featureId:string}>|null;readonly onAreaSelect?:(hit:AreaHit|undefined)=>void;
+  readonly data?:readonly MapDatum[];readonly markers?:readonly MapMarker[];readonly pointLayers?:readonly PreparedPointLayer[];readonly routeLayers?:readonly PreparedRouteLayer[];readonly onRouteSelect?:(route:PlannedRoute)=>void;
+  readonly pointRenderer?:'svg'|'canvas'|'auto';readonly canvasThreshold?:number;
+  readonly colorScale?:ColorScale;
+  readonly onPointSelect?:(point:PlannedPoint)=>void;readonly clusterZoom?:boolean;readonly onClusterSelect?:(point:PlannedPoint)=>boolean|void;
+  readonly zoomLimits?:readonly [number,number];readonly selectedId?:string|null;readonly camera?:MapCamera;readonly colors?:Readonly<Record<string,string>>;
+  readonly colorDomain?:readonly [number,number];readonly colorRange?:readonly [string,string];readonly missingColor?:string;
+  readonly showLabels?:boolean;readonly showControls?:boolean;readonly wheel?:false|'ctrl'|'always';readonly formatValue?:(value:number)=>string;
+  /** Map: one-finger pan and two-finger pinch. Page: browser scroll/zoom owns touch. */
+  readonly touchInteraction?:'map'|'page';
+  readonly onSelect?:(feature:MapRegion|undefined)=>void;readonly onMarkerSelect?:(id:string)=>void;readonly onCameraChange?:(camera:MapCamera)=>void;
+}
+export interface MapController {
+  /** Register trusted, self-contained SVG supplied by an optional integration owner. */
+  registerExportLayer(id:string,serialize:(frame:MapFrame,namespace:string)=>MapResult<string>):()=>void;
+  subscribe(listener:(event:import('./events.js').MapEvent)=>void,options?:import('./events.js').MapEventSubscription):()=>void;
+  /** Owned Web root for optional interaction/composition modules. */
+  getElement():HTMLElement;
+  hideTooltip():void;
+  setColorLegendPage(id:string,page:number):MapResult<MapFrame>;exportColorLegendSvg():string;
+  exportAnnotationsJson():string;
+  exportBubbleLegendSvg():string;
+  update(data:PreparedMap,options?:MapOptions):MapResult<MapFrame>;
+  updateOptions(options:MapOptions):MapResult<MapFrame>;
+  captureState():MapSnapshot;restoreState(snapshot:MapSnapshot):MapResult<MapFrame>;onDestroy(listener:()=>void):()=>void;isDestroyed():boolean;getData():PreparedMap;
+  getFrame():MapFrame;setLayerVisibility(id:string,visible:boolean):MapResult<MapFrame>;setView(center:Position,zoom?:number):MapResult<MapCamera>;fitBounds(bounds:Bounds,options?:FitBoundsOptions):MapResult<MapCamera>;activateTile(layerId:string,id:string):void;selectArea(layerId:string,id:string|null,viewId?:string):void;select(id:string|null,viewId?:string):void;focus(id:string,viewId?:string):void;zoomBy(factor:number,viewId?:string):void;resetView(viewId?:string):void;setInsetView(id:string,center:Position,zoom?:number):MapResult<MapCamera>;setInsetCamera(id:string,camera:MapCamera):MapResult<MapFrame>;
+  exportSvg():string;exportCsv():string;exportPointsCsv():string;exportAreasCsv():string;exportTilesCsv():string;exportRoutesCsv():string;exportPng():Promise<Blob>;destroy():void;
+}
+export interface PointEditProposal {
+  readonly point:PlannedPoint;readonly original:Position;readonly coordinate:Position;readonly pixel:XY;readonly viewId:string;
+}
+export interface PointEditorOptions {
+  readonly layers?:readonly string[];readonly axis?:'both'|'longitude'|'latitude';readonly touch?:boolean;
+  readonly threshold?:number;readonly tolerance?:number;readonly snap?:number|readonly [number,number];
+  readonly bounds?:Readonly<{west:number;east:number;south:number;north:number}>;
+  readonly constrain?:(proposal:PointEditProposal)=>Position|null;
+  readonly onPreview?:(proposal:PointEditProposal)=>void;readonly onCommit:(proposal:PointEditProposal)=>void;
+  readonly onCancel?:(reason:'cancelled'|'multitouch'|'frame-changed'|'constraint'|'destroyed')=>void;
+}
+export interface MapPointEditor {isDragging():boolean;cancel():void;destroy():void;}
+
+export interface MapSnapshot {readonly data:PreparedMap;readonly options:MapOptions;readonly camera:MapCamera;readonly selectedId:string|null;readonly selectedArea:MapOptions['selectedArea'];readonly insetCameras?:readonly Readonly<{id:string;camera:MapCamera}>[];}
+export interface MapLevel {readonly id:string;readonly title:string;readonly data:PreparedMap;readonly options?:MapOptions;readonly links?:Readonly<Record<string,string>>;}
+export interface DrilldownContext {readonly signal:AbortSignal;readonly from:MapLevel;readonly featureId:string|undefined;}
+export interface DrilldownState {readonly path:readonly Readonly<{id:string;title:string}>[];readonly currentId:string;readonly loadingId:string|undefined;readonly destroyed:boolean;}
+export interface DrilldownOptions {readonly root:MapLevel;readonly levels?:readonly MapLevel[];readonly load?:(id:string,context:DrilldownContext)=>Promise<MapLevel>;readonly maxDepth?:number;readonly maxCachedLevels?:number;readonly onChange?:(state:DrilldownState)=>void;readonly onError?:(diagnostic:Extract<MapResult<never>,{status:'invalid'}>['diagnostic'])=>void;}
+export interface MapDrilldown {getState():DrilldownState;getCurrent():MapLevel;drillTo(id:string,featureId?:string):Promise<MapResult<MapLevel>>;drillFeature(featureId:string):Promise<MapResult<MapLevel>>;drillUp(index?:number):MapResult<MapLevel>;cancel():void;destroy():void;}
+
+export interface DataRefreshState {readonly running:boolean;readonly loading:boolean;readonly destroyed:boolean;readonly revision:number;}
+export interface DataLoaderOptions {
+  readonly load:(context:Readonly<{signal:AbortSignal;data:PreparedMap}>)=>Promise<readonly MapDatum[]>;
+  readonly intervalMs?:number;readonly autoStart?:boolean;
+  readonly onState?:(state:DataRefreshState)=>void;
+  readonly onError?:(diagnostic:Extract<MapResult<never>,{status:'invalid'}>['diagnostic'])=>void;
+}
+export interface MapDataLoader {refresh():Promise<MapResult<MapFrame>>;start():void;stop():void;destroy():void;getState():DataRefreshState;}

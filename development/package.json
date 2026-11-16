@@ -1,0 +1,13 @@
+{
+  "name": "neural-maps-web-development",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Local build/test tools only; excluded from library archives.",
+  "devDependencies": {
+    "@neural-charts/web": "1.1.0",
+    "@neural-maps/core": "file:../../neural-maps-core",
+    "esbuild": "0.28.2",
+    "linkedom": "0.18.12",
+    "typescript": "6.0.3"
+  }
+}

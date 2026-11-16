@@ -1,0 +1,17 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {parseHTML} from 'linkedom';
+import {prepareMap,preparePointLayer,planWebMap,renderMapSvg,createMap,pointSymbols,pointSymbolVertices} from '../dist/index.js';
+import {paintPointCanvas} from '../dist/canvas.js';
+const unwrap=r=>{assert.equal(r.status,'ok',r.diagnostic?.message);return r.value;},source={title:'Original',url:'local:',license:'Test',version:'1',attribution:'Test'},data=unwrap(prepareMap({type:'FeatureCollection',features:[{type:'Feature',id:'land',properties:{},geometry:{type:'Polygon',coordinates:[[[-10,-10],[10,-10],[10,10],[-10,10],[-10,-10]]]}}]},{source}));
+test('SVG and streaming Canvas use identical rotated symbol vertices and keep circles on the fast path',()=>{
+ const layer=unwrap(preparePointLayer(pointSymbols.map((symbol,i)=>({id:symbol,coordinate:[-8+i*2.5,0],symbol,rotation:27})),{id:'points',radius:9})),options={projection:'equirectangular',pointLayers:[layer]},frame=unwrap(planWebMap(data,options)),paths=[],arcs=[];let current;
+ const ctx={setTransform(){},clearRect(){},beginPath(){current=[];paths.push(current);},arc(...args){arcs.push(args);},moveTo(x,y){current.push([x,y]);},lineTo(x,y){current.push([x,y]);},closePath(){},fill(){},stroke(){},fillText(){}};
+ assert(paintPointCanvas({getContext:()=>ctx},frame,1));assert.equal(arcs.length,1);assert.equal(paths.length,7);for(let i=1;i<7;i++){const p=frame.pointLayers[0].points[i],vertices=pointSymbolVertices(p.symbol,p.rotation);assert.deepEqual(paths[i],vertices.map(v=>[p.x+v.x*p.radius,p.y+v.y*p.radius]));}
+ const {document}=parseHTML(unwrap(renderMapSvg(data,options)));assert.equal(document.querySelectorAll('[data-point]').length,7);assert.equal(document.querySelectorAll('[data-point-symbol]').length,6);assert(document.querySelector('[data-point="triangle"] path').getAttribute('d').startsWith('M'));assert.equal(layer.points.length,7);
+});
+test('SVG symbol activation returns the original point identity and export retains symbol geometry',()=>{
+ const {document,window}=parseHTML('<html><body><div id="map"></div></body></html>'),layer=unwrap(preparePointLayer([{id:'original',name:'Source point',coordinate:[0,0],symbol:'star',rotation:15}],{id:'points',radius:10}));let selected;const host=document.getElementById('map'),map=unwrap(createMap(host,data,{pointLayers:[layer],onPointSelect:p=>selected=p}));host.querySelector('[data-point] path').dispatchEvent(new window.Event('click',{bubbles:true}));assert.equal(selected.id,'original');assert.equal(selected.symbol,'star');assert.equal(selected.rotation,15);assert(map.exportSvg().includes('data-point-symbol="star"'));map.destroy();
+});
+
+test('Canvas bitmap budgets bound large logical views and preserve subpixel inset display ratios',()=>{
+ const options={width:10000,height:10000,pointLayers:[],projection:'equirectangular'},frame=unwrap(planWebMap(data,options)),context={setTransform(){},clearRect(){}},canvas={getContext:()=>context};assert(paintPointCanvas(canvas,frame,3));assert(canvas.width<=8192);assert(canvas.height<=8192);assert(canvas.width*canvas.height<=16_777_216);const wide=unwrap(planWebMap(data,{width:10000,height:3333}));assert(paintPointCanvas(canvas,wide,3));assert(canvas.width*canvas.height<=16_777_216);const small=unwrap(planWebMap(data,{width:800,height:400}));assert(paintPointCanvas(canvas,small,.25));assert.equal(canvas.width,200);assert.equal(canvas.height,100);
+});

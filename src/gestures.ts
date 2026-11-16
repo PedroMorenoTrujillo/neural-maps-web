@@ -1,0 +1,137 @@
+import {zoomCamera} from '@neural-maps/core';
+import type {MapCamera,MapFrame,XY} from '@neural-maps/core';
+
+interface Pointer {readonly id:number;readonly kind:string;clientX:number;clientY:number;}
+interface Sample {readonly center:XY;readonly clientCenter:XY;readonly distance:number;}
+interface Gesture {
+  readonly frame:MapFrame;
+  baseCamera:MapCamera;
+  baseline:Sample;
+  current:MapCamera;
+  moved:boolean;
+}
+
+/** Recognizes host gestures only. Core still owns zoom/camera mathematics.
+ * A gesture paints one affine preview, then proposes one final camera. */
+export function mapGestures(
+  target:HTMLElement|SVGSVGElement,
+  get:()=>Readonly<{frame:MapFrame;touchEnabled:boolean}>,
+  commit:(camera:MapCamera)=>void,
+  start:()=>void,
+  accepts:(event:Event)=>boolean=()=>true,
+  canvasSurface?:()=>HTMLCanvasElement|undefined,
+  viewportBounds?:()=>DOMRect,
+){
+  const window=target.ownerDocument.defaultView!;
+  const pointers=new Map<number,Pointer>();
+  const removers:Array<()=>void>=[];
+  let gesture:Gesture|undefined,raf:number|undefined,suppressUntil=0,disposed=false;
+
+  function listen(host:EventTarget,type:string,listener:EventListener,options?:AddEventListenerOptions){
+    host.addEventListener(type,listener,options);
+    removers.push(()=>host.removeEventListener(type,listener,options));
+  }
+  function sample(frame:MapFrame):Sample {
+    const active=[...pointers.values()].slice(0,2),a=active[0]!,b=active[1]??a;
+    const clientCenter={x:(a.clientX+b.clientX)/2,y:(a.clientY+b.clientY)/2};
+    const bounds=viewportBounds?.()??target.getBoundingClientRect();
+    return {
+      center:{x:(clientCenter.x-bounds.left)*frame.width/(bounds.width||frame.width),y:(clientCenter.y-bounds.top)*frame.height/(bounds.height||frame.height)},
+      clientCenter,distance:Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY),
+    };
+  }
+  function proposal(g:Gesture,current:Sample):MapCamera {
+    const factor=pointers.size>1&&g.baseline.distance>1?current.distance/g.baseline.distance:1;
+    const zoomed=zoomCamera({width:g.frame.width,height:g.frame.height,cameraLimits:g.frame.cameraLimits,camera:g.baseCamera},Math.max(.0001,factor),g.baseline.center);
+    return {...zoomed,panX:zoomed.panX+current.center.x-g.baseline.center.x,panY:zoomed.panY+current.center.y-g.baseline.center.y};
+  }
+  function renderPreview(){
+    raf=undefined;
+    if(!gesture||!gesture.moved||disposed)return;
+    const {frame,current}=gesture,ratio=current.zoom/frame.camera.zoom;
+    const x=frame.width/2+current.panX-ratio*(frame.width/2+frame.camera.panX);
+    const y=frame.height/2+current.panY-ratio*(frame.height/2+frame.camera.panY);
+    target.querySelector('[data-map-geometry]')?.setAttribute('transform',`translate(${x},${y}) scale(${ratio})`);
+    target.querySelector('[data-map-overlay-geometry]')?.setAttribute('transform',`translate(${x},${y}) scale(${ratio})`);
+    const canvas=canvasSurface?canvasSurface():target.querySelector<HTMLCanvasElement>('canvas');if(canvas){const bounds=viewportBounds?.()??target.getBoundingClientRect(),size=(bounds.width||frame.width)/frame.width;canvas.style.transform=`translate(${x*size}px,${y*size}px) scale(${ratio})`;}
+  }
+  function preview(){
+    if(raf!==undefined)return;
+    if(typeof window.requestAnimationFrame==='function')raf=window.requestAnimationFrame(renderPreview);
+    else renderPreview();
+  }
+  function clearPreview(){
+    if(raf!==undefined)window.cancelAnimationFrame?.(raf);
+    raf=undefined;
+    target.querySelector('[data-map-geometry]')?.removeAttribute('transform');
+    target.querySelector('[data-map-overlay-geometry]')?.removeAttribute('transform');
+    const canvas=canvasSurface?canvasSurface():target.querySelector<HTMLCanvasElement>('canvas');if(canvas)canvas.style.transform='';
+  }
+  function capture(){
+    for(const id of pointers.keys())try{target.setPointerCapture?.(id);}catch{/* Pointer may already have ended. */}
+  }
+  function release(ids:readonly number[]){
+    for(const id of ids)try{if(target.hasPointerCapture?.(id))target.releasePointerCapture(id);}catch{/* A cancelled browser pointer is already released. */}
+  }
+  function cancel(){
+    const ids=[...pointers.keys()];
+    if(gesture?.moved)suppressUntil=Date.now()+650;
+    gesture=undefined;pointers.clear();clearPreview();release(ids);
+  }
+  function update(pointer:Pointer,event:PointerEvent){
+    if(Number.isFinite(event.clientX)&&Number.isFinite(event.clientY)){pointer.clientX=event.clientX;pointer.clientY=event.clientY;}
+  }
+  function moved(g:Gesture,current:Sample){
+    return pointers.size>1||Math.hypot(current.clientCenter.x-g.baseline.clientCenter.x,current.clientCenter.y-g.baseline.clientCenter.y)>5;
+  }
+
+  listen(target,'pointerdown',event=>{
+    const e=event as PointerEvent,kind=e.pointerType||'mouse';
+    if(disposed||!accepts(event)||(kind==='touch'&&!get().touchEnabled)||(kind!=='touch'&&e.button!==0)||pointers.size>=2)return;
+    if(!Number.isFinite(e.clientX)||!Number.isFinite(e.clientY)||pointers.has(e.pointerId))return;
+    if(pointers.size&&[...pointers.values()][0]!.kind!==kind)return;
+    if(!pointers.size)suppressUntil=0;
+    pointers.set(e.pointerId,{id:e.pointerId,kind,clientX:e.clientX,clientY:e.clientY});
+    if(!gesture){const frame=get().frame;gesture={frame,baseCamera:frame.camera,current:frame.camera,baseline:sample(frame),moved:false};start();}
+    else {
+      // Rebase at the second finger without discarding an in-progress pan.
+      gesture.baseCamera=gesture.current;gesture.baseline=sample(gesture.frame);gesture.moved=true;capture();
+    }
+    // Keep taps on their original SVG targets. Capture starts with movement or
+    // a second finger so pointer capture cannot turn a region tap into a blank click.
+  });
+  listen(window,'pointermove',event=>{
+    const e=event as PointerEvent,p=pointers.get(e.pointerId),g=gesture;
+    if(!p||!g||disposed)return;update(p,e);const current=sample(g.frame);
+    if(!g.moved&&!moved(g,current))return;
+    g.moved=true;g.current=proposal(g,current);capture();
+    if(e.cancelable)e.preventDefault();preview();
+  },{passive:false});
+  listen(window,'pointerup',event=>{
+    const e=event as PointerEvent,p=pointers.get(e.pointerId),g=gesture;
+    if(!p||!g)return;
+    update(p,e);const current=sample(g.frame);
+    if(g.moved||moved(g,current)){g.moved=true;g.current=proposal(g,current);}
+    pointers.delete(e.pointerId);
+    if(pointers.size){g.baseCamera=g.current;g.baseline=sample(g.frame);release([e.pointerId]);return;}
+    gesture=undefined;clearPreview();release([e.pointerId]);
+    if(g.moved){suppressUntil=Date.now()+650;commit(g.current);}
+  });
+  listen(window,'pointercancel',event=>{if(pointers.has((event as PointerEvent).pointerId))cancel();});
+  listen(target,'lostpointercapture',event=>{if(pointers.has((event as PointerEvent).pointerId))cancel();});
+  listen(window,'blur',cancel);
+  // Safari's native gesture events must not zoom the page over an active map.
+  // In page mode the browser keeps ownership of these gestures.
+  const nativeGesture=(event:Event)=>{if(get().touchEnabled&&event.cancelable)event.preventDefault();};
+  listen(target,'gesturestart',nativeGesture,{passive:false});
+  listen(target,'gesturechange',nativeGesture,{passive:false});
+
+  return {
+    synchronize(frame:MapFrame){if(!gesture)return;const before=gesture.frame;if(!get().touchEnabled||before.layout!==frame.layout||before.width!==frame.width||before.height!==frame.height||before.camera.zoom!==frame.camera.zoom||before.camera.panX!==frame.camera.panX||before.camera.panY!==frame.camera.panY||before.cameraLimits?.[0]!==frame.cameraLimits?.[0]||before.cameraLimits?.[1]!==frame.cameraLimits?.[1])cancel();},
+    repaint(){if(gesture?.moved)preview();},
+    active:()=>!!gesture,
+    consumeClick:()=>Date.now()<suppressUntil,
+    cancel,
+    destroy(){if(disposed)return;cancel();disposed=true;for(const remove of removers)remove();},
+  };
+}

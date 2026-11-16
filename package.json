@@ -1,0 +1,32 @@
+{
+  "name": "@neural-maps/web",
+  "version": "0.0.2",
+  "description": "JavaScript and TypeScript SVG and Canvas maps for Neural.",
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@neural-maps/core": "0.0.2"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "setup": "node tooling/setup-local.mjs",
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test --test-reporter=tap tests/*.test.mjs",
+    "pack:local": "npm pack --ignore-scripts --pack-destination artifacts --cache artifacts/.npm-cache",
+    "check": "npm test && npm run pack:local && node tooling/verify-package.mjs",
+    "bundle:showcase": "npm run build && node tooling/bundle-showcase.mjs",
+    "check:showcase": "node tooling/verify-showcase.mjs",
+    "benchmark:points": "npm run build && node tooling/benchmark-points.mjs"
+  }
+}
