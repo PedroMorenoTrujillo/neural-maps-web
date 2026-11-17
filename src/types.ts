@@ -53,10 +53,17 @@ export interface MapTooltipOptions {
 }
 export interface RasterTileEvent {readonly layerId:string;readonly tile:RasterTile;readonly status:'loaded'|'error';}
 export interface MapColorLegendContext {readonly kind:'map'|'area'|'tile'|'point'|'bubble'|'route';readonly layerId:string|undefined;readonly name:string;}
+export interface MapColorClassVisibilityEvent {
+  readonly legendId:string;readonly context:MapColorLegendContext;readonly classIndex:number;readonly visible:boolean;
+  /** Complete proposed or accepted Core visibility state. */
+  readonly hiddenClasses:import('@neural-maps/core').HiddenColorClasses;readonly hiddenClassIndices:readonly number[];readonly applied:boolean;
+}
 export interface MapColorLegendRule {
   readonly enabled?:boolean;readonly title?:string;readonly tickCount?:number;readonly tickValues?:readonly number[];
   readonly formatValue?:(value:number,context:MapColorLegendContext)=>string;
   readonly showMissing?:boolean;readonly missingLabel?:string;readonly page?:number;readonly pageSize?:number;
+  /** Explicit opt-in. Controlled native clicks propose a state without applying it. */
+  readonly classToggle?:'disabled'|'automatic'|'controlled';readonly indicator?:boolean;
 }
 export interface MapColorLegendOptions extends MapColorLegendRule {
   readonly orientation?:'horizontal'|'vertical';readonly position?:'top-left'|'top-right'|'bottom-left'|'bottom-right';
@@ -64,8 +71,8 @@ export interface MapColorLegendOptions extends MapColorLegendRule {
   readonly background?:string;readonly textColor?:string;readonly borderColor?:string;
   readonly regions?:MapColorLegendRule|false;readonly layers?:Readonly<Record<string,MapColorLegendRule|false>>;
 }
-export interface ColorLegendText {readonly x:number;readonly y:number;readonly text:string;readonly anchor:'start'|'middle'|'end';readonly bold:boolean;}
-export interface ColorLegendRect {readonly x:number;readonly y:number;readonly width:number;readonly height:number;readonly fill:string;readonly stroke:string|undefined;}
+export interface ColorLegendText {readonly x:number;readonly y:number;readonly text:string;readonly anchor:'start'|'middle'|'end';readonly bold:boolean;readonly classIndex?:number;readonly opacity?:number;readonly textDecoration?:'line-through';}
+export interface ColorLegendRect {readonly x:number;readonly y:number;readonly width:number;readonly height:number;readonly fill:string;readonly stroke:string|undefined;readonly classIndex?:number;readonly opacity?:number;}
 export interface ColorLegendLine {readonly x1:number;readonly y1:number;readonly x2:number;readonly y2:number;}
 export interface MapColorLegendPanel {
   readonly id:string;readonly context:MapColorLegendContext;readonly title:string;readonly width:number;readonly height:number;readonly y:number;
@@ -73,6 +80,8 @@ export interface MapColorLegendPanel {
   readonly texts:readonly ColorLegendText[];readonly rects:readonly ColorLegendRect[];readonly lines:readonly ColorLegendLine[];
   readonly gradient:Readonly<{x:number;y:number;width:number;height:number;orientation:'horizontal'|'vertical'}>|undefined;
   readonly page:number;readonly pageCount:number;readonly classCount:number;
+  readonly classRows:readonly Readonly<{index:number;label:string;visible:boolean;x:number;y:number;width:number;height:number}>[];
+  readonly classToggle:'disabled'|'automatic'|'controlled';readonly indicator:boolean;readonly hiddenClasses:readonly number[];
 }
 export interface MapColorLegendScene {
   readonly panels:readonly MapColorLegendPanel[];readonly width:number;readonly height:number;readonly hiddenCount:number;
@@ -108,6 +117,7 @@ export interface MapOptions {
   readonly theme?:import('./appearance.js').MapThemeName|import('./appearance.js').MapTheme;
   readonly appearance?:import('./appearance.js').MapAppearanceOptions;
   readonly regionVisibility?:import('@neural-maps/core').RegionVisibilityOptions;
+  readonly hiddenColorClasses?:import('@neural-maps/core').HiddenColorClasses;
   readonly patterns?:import('./patterns.js').MapPatternOptions|import('./patterns.js').PreparedMapPatterns|false;
   readonly navigation?:import('./navigation.js').MapNavigationOptions;
   readonly bubbleLegend?:import('./bubble-legends.js').MapBubbleLegendOptions|false;
@@ -115,6 +125,7 @@ export interface MapOptions {
   readonly onEventError?:(diagnostic:import('./events.js').MapEventDiagnostic)=>void;
   readonly annotationLayers?:readonly PreparedAnnotationLayer[];readonly onAnnotationSelect?:(annotation:PlannedAnnotation)=>void;
   readonly colorLegend?:MapColorLegendOptions|false;readonly onColorLegendPageChange?:(context:MapColorLegendContext,page:number)=>void;
+  readonly onColorClassVisibilityChange?:(event:MapColorClassVisibilityEvent)=>void;
   readonly labels?:MapLabelOptions;readonly tooltip?:MapTooltipOptions;
   readonly onHover?:(context:MapItemContext|undefined)=>void;
   readonly viewBounds?:Bounds;
@@ -144,6 +155,7 @@ export interface MapController {
   /** Owned Web root for optional interaction/composition modules. */
   getElement():HTMLElement;
   hideTooltip():void;
+  setColorClassVisibility(legendId:string,classIndex:number,visible:boolean):MapResult<MapFrame>;
   setColorLegendPage(id:string,page:number):MapResult<MapFrame>;exportColorLegendSvg():string;
   exportAnnotationsJson():string;
   exportBubbleLegendSvg():string;
