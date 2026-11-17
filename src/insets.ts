@@ -3,12 +3,13 @@ import type {MapOptions} from './types.js';
 import {serializeInset,serializePoints,serializeRoutes,serializeAreas,serializeLabels,serializeTiles,cameraMatrix,insetField} from './svg.js';
 import {paintAnnotationOverlay} from './annotation-overlay.js';
 import {pointSurface} from './point-surface.js';
+import type {createViewTargetRegistry} from './view-registry.js';
 import {paintPatternDefinitions,getFramePatternRevision} from './patterns.js';
 import {getFrameMapAppearance} from './appearance.js';
 import type {ResolvedMapAppearance} from './appearance.js';
 interface Entry {readonly node:HTMLDivElement;readonly svg:SVGSVGElement;readonly border:SVGSVGElement;points:ReturnType<typeof pointSurface>;frame:MapFrame|undefined;shapeKey:string;renderer:'svg'|'canvas'|'webgl';patternVersion?:unknown;appearance?:ResolvedMapAppearance;}
 /** Each view owns its drawing surfaces; the same Core frames feed standalone SVG export. */
-export function insetRenderer(document:Document,window:Window&typeof globalThis,invalidate:()=>void=()=>{},onFallback:(diagnostic:MapDiagnostic,viewId:string)=>void=()=>{}){
+export function insetRenderer(document:Document,window:Window&typeof globalThis,invalidate:()=>void=()=>{},onFallback:(diagnostic:MapDiagnostic,viewId:string)=>void=()=>{},targets?:ReturnType<typeof createViewTargetRegistry>){
   const entries=new Map<string,Entry>();let container:HTMLDivElement|undefined;
   function remove(entry:Entry){entry.points.dispose();entry.node.remove();}
   return {
@@ -31,7 +32,7 @@ export function insetRenderer(document:Document,window:Window&typeof globalThis,
         svg.setAttribute('font-family',appearance.fontFamily);svg.querySelector('[data-inset-background]')?.setAttribute('fill',inset.background);
         const patternDefinitions=paintPatternDefinitions(svg,inset.frame,patternNamespace);if(patternDefinitions.status==='invalid')throw Error(patternDefinitions.diagnostic.message);
         border.setAttribute('aria-label','Anotaciones de '+inset.name);border.style.cssText='position:absolute;inset:0;width:100%;height:100%;max-width:none;pointer-events:none';paintAnnotationOverlay(border,inset.frame,frame,options,inset.id,'<g data-inset-border="" pointer-events="none">'+insetField(inset,`fill="none" stroke="${inset.borderColor}" stroke-width="${inset.borderWidth}" vector-effect="non-scaling-stroke"`)+'</g>');
-        entry.renderer=nextRenderer;node.setAttribute('data-point-renderer',entry.renderer);if(entry.points.diagnostic)node.setAttribute('data-point-renderer-fallback',entry.points.diagnostic.code);else node.removeAttribute('data-point-renderer-fallback');entry.frame=inset.frame;entry.shapeKey=shapeKey;entry.patternVersion=patternVersion;entry.appearance=appearance;if(container.children[index]!==node)container.insertBefore(node,container.children[index]??null);
+        targets?.set(inset.id,inset.frame,node,[svg],entry.points.canvas?[entry.points.canvas]:[],border);entry.renderer=nextRenderer;node.setAttribute('data-point-renderer',entry.renderer);if(entry.points.diagnostic)node.setAttribute('data-point-renderer-fallback',entry.points.diagnostic.code);else node.removeAttribute('data-point-renderer-fallback');entry.frame=inset.frame;entry.shapeKey=shapeKey;entry.patternVersion=patternVersion;entry.appearance=appearance;if(container.children[index]!==node)container.insertBefore(node,container.children[index]??null);
       }
       for(const [id,entry] of entries)if(!retained.has(id)){remove(entry);entries.delete(id);}return container;
     }

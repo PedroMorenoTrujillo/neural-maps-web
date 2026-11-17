@@ -1,3 +1,4 @@
+import {orderedPointLayers} from './point-layer-order.js';
 import {visitPointLayer,pointSymbolVertices,pointSymbols} from '@neural-maps/core';
 import type {MapFrame,MapResult,MapDiagnostic,BuiltinPointSymbol} from '@neural-maps/core';
 import {getFrameMapPatterns,getFramePattern} from './patterns.js';
@@ -14,7 +15,7 @@ export interface WebglPointRendererState {
  readonly bufferBytes:number;readonly gpuBufferBytes:number;readonly colorCacheEntries:number;
  readonly resourceGeneration:number;readonly lastDiagnostic:MapDiagnostic|undefined;
 }
-export interface WebglPointRenderer {paint(frame:MapFrame,pixelRatio?:number,viewId?:string):boolean;getState():WebglPointRendererState;dispose():void;}
+export interface WebglPointRenderer {paint(frame:MapFrame,pixelRatio?:number,viewId?:string,orderedLayerIds?:readonly string[]):boolean;getState():WebglPointRendererState;dispose():void;}
 const STRIDE=32,MAX_VERTICES=12;
 const glyphVertices=new Float32Array(pointSymbols.length*MAX_VERTICES*2),glyphSizes=new Int32Array(pointSymbols.length);
 for(let shape=0;shape<pointSymbols.length;shape++){const vertices=pointSymbolVertices(pointSymbols[shape]!);glyphSizes[shape]=vertices.length;for(let i=0;i<vertices.length;i++){glyphVertices[(shape*MAX_VERTICES+i)*2]=vertices[i]!.x;glyphVertices[(shape*MAX_VERTICES+i)*2+1]=vertices[i]!.y;}}
@@ -124,14 +125,15 @@ export function createWebglPointRenderer(canvas:HTMLCanvasElement,options:WebglP
  function rgb(color:string){const cached=colors.get(color);if(cached!==undefined)return cached;if(!/^#[0-9a-f]{6}$/i.test(color))throw new PaintFailure('WEBGL_COLOR_UNSUPPORTED','GPU glyph colors require Core six-digit HEX colors.');const value=parseInt(color.slice(1),16);if(maxColors){if(colors.size>=maxColors)colors.delete(colors.keys().next().value!);colors.set(color,value);}return value;}
  const shapeIndex=new Map<BuiltinPointSymbol,number>(pointSymbols.map((symbol,index)=>[symbol,index]));
  const owner:WebglPointRenderer=Object.freeze({
-  paint(frame:MapFrame,pixelRatio=1,viewId='main'){
+  paint(frame:MapFrame,pixelRatio=1,viewId='main',orderedLayerIds?:readonly string[]){
    if(status==='disposed')return fallback('WEBGL_RENDERER_DISPOSED','The GPU point owner has been disposed.');if(status==='lost'||gl.isContextLost()){status='lost';dropGpu(false);return fallback('WEBGL_CONTEXT_LOST','The GPU context is lost; use a separate fallback surface.');}if(status==='failed')return false;if(!program&&!initialize())return false;
    try{
+    const ordered=orderedPointLayers(frame,orderedLayerIds);if(ordered.status==='invalid')throw new PaintFailure(ordered.diagnostic.code,ordered.diagnostic.message);
     clear();drawCount=0;if(!frame||!Number.isFinite(frame.width)||!Number.isFinite(frame.height)||frame.width<1||frame.height<1||frame.width>10000||frame.height>10000||!Array.isArray(frame.pointLayers)||typeof viewId!=='string'||!viewId)throw new PaintFailure('INVALID_WEBGL_FRAME','Expected a finite planned point-layer view.');
     const requested=Number.isFinite(pixelRatio)&&pixelRatio>0?pixelRatio:1,ratio=Math.min(3,requested,viewportLimit/Math.max(frame.width,frame.height),Math.sqrt(16_777_216/(frame.width*frame.height))),width=Math.max(1,Math.floor(frame.width*ratio)),height=Math.max(1,Math.floor(frame.height*ratio));if(canvas.width!==width)canvas.width=width;if(canvas.height!==height)canvas.height=height;
     gl.viewport(0,0,width,height);gl.disable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);gl.disable(gl.SCISSOR_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);clear();const registry=getFrameMapPatterns(frame),patterns=registry.enabled&&(!!registry.resolve||registry.assignments.some(rule=>rule.kind===undefined||rule.kind==='point'||rule.kind==='bubble'||rule.kind==='cluster')); 
     const item:{kind:MapPatternContext['kind'];id:string;name:string|undefined;value:number|null;layerId:string;viewId:string}={kind:'point',id:'',name:undefined,value:null,layerId:'',viewId};let count=0;
-    for(const layer of frame.pointLayers)visitPointLayer(layer,(x,y,radius,color,opacity,stroke,strokeWidth,members,symbol='circle',rotation=0,id,name,value)=>{
+    for(const layer of ordered.value)visitPointLayer(layer,(x,y,radius,color,opacity,stroke,strokeWidth,members,symbol='circle',rotation=0,id,name,value)=>{
      if(radius<=0)return;if(typeof symbol!=='string')throw new PaintFailure('WEBGL_CUSTOM_SYMBOL_UNSUPPORTED','Prepared custom vector symbols require the Canvas2D or SVG renderer.');if(members>1)throw new PaintFailure('WEBGL_CLUSTER_TEXT_UNSUPPORTED','Cluster count labels require the Canvas2D or SVG renderer.');
      if(patterns){item.kind=layer.type;item.layerId=layer.id;item.id=id!;item.name=name;item.value=value??null;const resolved=getFramePattern(frame,item);if(resolved.status==='invalid')throw new PaintFailure('WEBGL_PATTERN_RESOLUTION_FAILED','Point pattern capability resolution failed.');if(resolved.value)throw new PaintFailure('WEBGL_POINT_PATTERN_UNSUPPORTED','Assigned point patterns require the Canvas2D or SVG renderer.');}
      if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(radius)||!Number.isFinite(strokeWidth)||!Number.isFinite(opacity)||!Number.isFinite(rotation)||opacity<0||opacity>1||strokeWidth<0||!shapeIndex.has(symbol))throw new PaintFailure('INVALID_WEBGL_GLYPH','The streamed glyph metadata is invalid.');reserve(count+1);const f=count*8,b=count*STRIDE,fill=rgb(color),outline=rgb(stroke);floats![f]=x;floats![f+1]=y;floats![f+2]=radius;floats![f+3]=strokeWidth;floats![f+4]=(rotation%360)*Math.PI/180;floats![f+5]=shapeIndex.get(symbol)!;bytes![b+24]=(fill>>>16)&255;bytes![b+25]=(fill>>>8)&255;bytes![b+26]=fill&255;bytes![b+27]=Math.round(opacity*255);bytes![b+28]=(outline>>>16)&255;bytes![b+29]=(outline>>>8)&255;bytes![b+30]=outline&255;bytes![b+31]=255;count++;

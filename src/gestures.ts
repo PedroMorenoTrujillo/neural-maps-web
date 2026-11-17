@@ -19,8 +19,9 @@ export function mapGestures(
   commit:(camera:MapCamera)=>void,
   start:()=>void,
   accepts:(event:Event)=>boolean=()=>true,
-  canvasSurface?:()=>HTMLCanvasElement|undefined,
+  canvasSurface?:()=>HTMLCanvasElement|readonly HTMLCanvasElement[]|undefined,
   viewportBounds?:()=>DOMRect,
+  geometrySurfaces?:()=>readonly SVGElement[],
 ){
   const window=target.ownerDocument.defaultView!;
   const pointers=new Map<number,Pointer>();
@@ -45,15 +46,16 @@ export function mapGestures(
     const zoomed=zoomCamera({width:g.frame.width,height:g.frame.height,cameraLimits:g.frame.cameraLimits,camera:g.baseCamera},Math.max(.0001,factor),g.baseline.center);
     return {...zoomed,panX:zoomed.panX+current.center.x-g.baseline.center.x,panY:zoomed.panY+current.center.y-g.baseline.center.y};
   }
+  function geometry(){return geometrySurfaces?.()??[target.querySelector<SVGElement>('[data-map-geometry]'),target.querySelector<SVGElement>('[data-map-overlay-geometry]')].filter((node):node is SVGElement=>!!node);}
+  function canvases():readonly HTMLCanvasElement[]{const value=canvasSurface?canvasSurface():target.querySelector<HTMLCanvasElement>('canvas');return !value?[]:Array.isArray(value)?value:[value as HTMLCanvasElement];}
   function renderPreview(){
     raf=undefined;
     if(!gesture||!gesture.moved||disposed)return;
     const {frame,current}=gesture,ratio=current.zoom/frame.camera.zoom;
     const x=frame.width/2+current.panX-ratio*(frame.width/2+frame.camera.panX);
     const y=frame.height/2+current.panY-ratio*(frame.height/2+frame.camera.panY);
-    target.querySelector('[data-map-geometry]')?.setAttribute('transform',`translate(${x},${y}) scale(${ratio})`);
-    target.querySelector('[data-map-overlay-geometry]')?.setAttribute('transform',`translate(${x},${y}) scale(${ratio})`);
-    const canvas=canvasSurface?canvasSurface():target.querySelector<HTMLCanvasElement>('canvas');if(canvas){const bounds=viewportBounds?.()??target.getBoundingClientRect(),size=(bounds.width||frame.width)/frame.width;canvas.style.transform=`translate(${x*size}px,${y*size}px) scale(${ratio})`;}
+    for(const surface of geometry())surface.setAttribute('transform',`translate(${x},${y}) scale(${ratio})`);
+    const bounds=viewportBounds?.()??target.getBoundingClientRect(),size=(bounds.width||frame.width)/frame.width;for(const canvas of canvases())canvas.style.transform=`translate(${x*size}px,${y*size}px) scale(${ratio})`;
   }
   function preview(){
     if(raf!==undefined)return;
@@ -63,9 +65,7 @@ export function mapGestures(
   function clearPreview(){
     if(raf!==undefined)window.cancelAnimationFrame?.(raf);
     raf=undefined;
-    target.querySelector('[data-map-geometry]')?.removeAttribute('transform');
-    target.querySelector('[data-map-overlay-geometry]')?.removeAttribute('transform');
-    const canvas=canvasSurface?canvasSurface():target.querySelector<HTMLCanvasElement>('canvas');if(canvas)canvas.style.transform='';
+    for(const surface of geometry())surface.removeAttribute('transform');for(const canvas of canvases())canvas.style.transform='';
   }
   function capture(){
     for(const id of pointers.keys())try{target.setPointerCapture?.(id);}catch{/* Pointer may already have ended. */}

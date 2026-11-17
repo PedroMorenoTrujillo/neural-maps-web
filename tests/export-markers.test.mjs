@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {parseHTML} from 'linkedom';
 import {prepareMap,prepareAreaLayer,preparePointLayer,createMap,renderMapSvg} from '../dist/index.js';
-import {mapViewExportMarker,normalizeExportLayerSettings} from '../dist/export-markers.js';
+import {mapViewExportMarker,mapSlotExportMarker,normalizeExportLayerSettings} from '../dist/export-markers.js';
 const unwrap=result=>{assert.equal(result.status,'ok',result.diagnostic?.message);return result.value;},source={title:'Original map',url:'local:',version:'1',license:'Test',attribution:'Original attribution'},ring=x=>[[x,-5],[x+10,-5],[x+10,5],[x,5],[x,-5]],data=unwrap(prepareMap({type:'FeatureCollection',features:[{type:'Feature',id:'main',properties:{},geometry:{type:'Polygon',coordinates:[ring(-5)]}},{type:'Feature',id:'island',properties:{},geometry:{type:'Polygon',coordinates:[ring(40)]}}]},{source}));
 function setup(options={}){const {document}=parseHTML('<html><body><div id="map"></div></body></html>'),host=document.getElementById('map'),map=unwrap(createMap(host,data,options));return {document,host,map};}
 const fragment=id=>({status:'ok',value:'<rect data-export-test="'+id+'" width="4" height="4"/>'});
@@ -26,4 +26,33 @@ test('setCamera validates controlled proposals and returns an immutable Core fra
 });
 test('layer label dictionaries treat constructor and __proto__ as ordinary source identities',()=>{
  const constructor=unwrap(preparePointLayer([{id:'p',coordinate:[0,0]}],{id:'constructor',name:'Constructor source'})),proto=unwrap(preparePointLayer([{id:'q',coordinate:[1,0]}],{id:'__proto__',name:'Prototype source'})),options={pointLayers:[constructor,proto],showLegend:true,layerLabels:{}},svg=unwrap(renderMapSvg(data,options));assert(svg.includes('Constructor source'));assert(svg.includes('Prototype source'));assert(!svg.includes('[native code]'));const labels=JSON.parse('{"constructor":"Human constructor","__proto__":"Human proto"}'),named=unwrap(renderMapSvg(data,{...options,layerLabels:labels}));assert(named.includes('Human constructor'));assert(named.includes('Human proto'));assert(!Object.isFrozen(labels));const {host,map}=setup({...options,layerLabels:labels});assert(host.querySelector('.nm-map-legend').textContent.includes('Human constructor'));const frame=map.getFrame();assert.equal(map.updateOptions({layerLabels:{constructor:42}}).status,'invalid');assert.equal(map.getFrame(),frame);let invoked=false;const getter={};Object.defineProperty(getter,'constructor',{enumerable:true,get(){invoked=true;return 'bad';}});assert.equal(renderMapSvg(data,{...options,layerLabels:getter}).status,'invalid');assert(!invoked);map.destroy();
+});
+
+
+test('slot anchors retain exact typed identities with bounded immutable settings',()=>{
+ const names=['main','a--><script>','a\ud800','a\ud801','a😀'],targets=[{kind:'source'},{kind:'labels'},{kind:'markers'},...['raster','area','tile','route','point'].flatMap(kind=>names.map(layerId=>({kind,layerId})))],markers=names.flatMap(view=>targets.flatMap(target=>['before','after'].map(placement=>mapSlotExportMarker(view,target,placement))));
+ assert.equal(new Set(markers).size,markers.length);assert(markers.every(marker=>/^<!--neural-map-slot-export-[0-9a-f]+-[0-9a-f]+-(?:before|after)-->$/.test(marker)));
+ const target={kind:'area',layerId:'__proto__'},input={position:'geometry',viewId:'main',replaceAreaLayer:'__proto__',target,placement:'before'},normalized=normalizeExportLayerSettings(input);assert.deepEqual(normalized.target,target);assert.notEqual(normalized.target,target);assert(Object.isFrozen(normalized.target));assert(!Object.isFrozen(target));target.layerId='mutated';assert.equal(normalized.target.layerId,'__proto__');assert.equal(normalized.placement,'before');
+ assert.deepEqual(normalizeExportLayerSettings({position:'geometry',replaceAreaLayer:'cells'}).target,{kind:'area',layerId:'cells'});
+ for(const settings of [{target:{kind:'source'}},{position:'screen',target:{kind:'labels'}},{position:'geometry',target:{kind:'area',layerId:'other'},replaceAreaLayer:'cells'},{position:'geometry',target:{kind:'point',layerId:'cells'},replaceAreaLayer:'cells'},{position:'geometry',placement:'before'},{position:'geometry',target:{kind:'source'},placement:'invalid'},{extra:true}])assert.throws(()=>normalizeExportLayerSettings(settings));
+ for(const target of [{kind:'unknown'},{kind:'source',layerId:'forbidden'},{kind:'point'},{kind:'point',layerId:''},{kind:'point',layerId:'x'.repeat(2049)},{kind:'point',layerId:'p',extra:1}])assert.throws(()=>mapSlotExportMarker('main',target));let invoked=false;const getter={kind:'point'};Object.defineProperty(getter,'layerId',{enumerable:true,get(){invoked=true;return 'p';}});assert.throws(()=>mapSlotExportMarker('main',getter));assert(!invoked);assert.throws(()=>mapSlotExportMarker('main',{kind:'source'},'invalid'));
+});
+
+test('slot-bound exports preserve original layer order, skip absent slots and keep source-pixel coordinates',()=>{
+ const points=unwrap(preparePointLayer([{id:'original-point',coordinate:[22,0]}],{id:'points'})),area=unwrap(prepareAreaLayer(data,{id:'areas'})),{map}=setup({pointLayers:[points],areaLayers:[area]});let missingCalls=0,pointCalls=0;
+ map.registerExportLayer('point-before',()=>{pointCalls++;return fragment('point-before');},{position:'geometry',target:{kind:'point',layerId:'points'},placement:'before'});map.registerExportLayer('point-after',()=>fragment('point-after'),{position:'geometry',target:{kind:'point',layerId:'points'}});map.registerExportLayer('area-after',()=>fragment('area-after'),{position:'geometry',target:{kind:'area',layerId:'areas'}});map.registerExportLayer('missing',()=>{missingCalls++;return fragment('missing');},{position:'geometry',target:{kind:'point',layerId:'missing'}});
+ unwrap(map.setCamera({zoom:2,panX:7,panY:-3}));const svg=map.exportSvg(),doc=parseHTML(svg).document,slot=[...doc.querySelectorAll('[data-map-slot-kind="point"]')].find(node=>node.getAttribute('data-map-slot-layer')==='points'),html=slot.innerHTML;assert(html.indexOf('data-export-test="point-before"')<html.indexOf('data-point="original-point"'));assert(html.indexOf('data-point="original-point"')<html.indexOf('data-export-test="point-after"'));assert.equal(pointCalls,1);assert.equal(missingCalls,0);assert(!svg.includes('<!--neural-map-'));
+ const t=map.getFrame().viewTransform,expected=`matrix(${1/t.scale} 0 0 ${1/t.scale} ${-t.offsetX/t.scale} ${-t.offsetY/t.scale})`;assert.equal(doc.querySelector('[data-export-test="area-after"]').parentElement.getAttribute('transform'),expected);assert.equal(doc.querySelector('[data-export-test="point-before"]').parentElement,slot);
+ unwrap(map.setLayerVisibility('points',false));assert(!map.exportSvg().includes('data-export-test="point-'));assert.equal(pointCalls,1);assert.equal(missingCalls,0);map.destroy();
+});
+
+test('an empty replacement fragment never hides its original area content',()=>{
+ const area=unwrap(prepareAreaLayer(data,{id:'areas'})),{map}=setup({areaLayers:[area]});map.registerExportLayer('empty',()=>({status:'ok',value:''}),{position:'geometry',replaceAreaLayer:'areas'});const doc=parseHTML(map.exportSvg()).document;assert.equal(doc.querySelector('[data-area-layer="areas"]').getAttribute('display'),null);map.destroy();
+});
+
+
+test('non-enumerable export metadata accessors never execute during validation',()=>{
+ for(const field of ['position','viewId','target','placement','replaceAreaLayer']){let invoked=false;const settings={};Object.defineProperty(settings,field,{get(){invoked=true;return field==='target'?{kind:'source'}:'geometry';}});assert.throws(()=>normalizeExportLayerSettings(settings));assert(!invoked);}
+ for(const field of ['kind','layerId']){let invoked=false;const target={};Object.defineProperty(target,field,{get(){invoked=true;return field==='kind'?'point':'points';}});assert.throws(()=>mapSlotExportMarker('main',target));assert(!invoked);}
+ assert.throws(()=>normalizeExportLayerSettings({[Symbol('unexpected')]:true}));assert.throws(()=>mapSlotExportMarker('main',{kind:'source',[Symbol('unexpected')]:true}));
 });

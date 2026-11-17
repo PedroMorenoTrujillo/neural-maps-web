@@ -1,3 +1,4 @@
+import {orderedPointLayers} from './point-layer-order.js';
 import {visitPointLayer,pointSymbolContours} from '@neural-maps/core';
 import type {MapFrame,PointSymbol,XY} from '@neural-maps/core';
 import {createMapCanvasPatterns,getFrameMapPatterns,getFramePattern} from './patterns.js';
@@ -7,7 +8,8 @@ const owners=new WeakMap<HTMLCanvasElement,{readonly registry:PreparedMapPattern
 /** Release both pattern tiles and the disposable point bitmap. */
 export function releasePointCanvas(canvas:HTMLCanvasElement):void{owners.get(canvas)?.patterns.destroy();owners.delete(canvas);canvas.width=0;canvas.height=0;}
 /** A disposable drawing surface; geographic planning and picking stay in Core. */
-export function paintPointCanvas(canvas:HTMLCanvasElement,frame:MapFrame,pixelRatio:number,viewId='main'):boolean{
+export function paintPointCanvas(canvas:HTMLCanvasElement,frame:MapFrame,pixelRatio:number,viewId='main',orderedLayerIds?:readonly string[]):boolean{
+  const ordered=orderedPointLayers(frame,orderedLayerIds);if(ordered.status==='invalid')return false;
   let context:CanvasRenderingContext2D|null;
   try{context=canvas.getContext?.('2d')??null;}catch{return false;}if(!context)return false;
   const registry=getFrameMapPatterns(frame),previous=owners.get(canvas);let patternOwner:MapCanvasPatterns|undefined;
@@ -21,7 +23,7 @@ export function paintPointCanvas(canvas:HTMLCanvasElement,frame:MapFrame,pixelRa
   const ctx=context,appearance=getFrameMapAppearance(frame);ctx.lineJoin='round';
   let lastSymbol:PointSymbol|undefined,lastRotation:number|undefined,contours:readonly (readonly XY[])[]=[];
   try{
-    for(const layer of frame.pointLayers)visitPointLayer(layer,(x,y,radius,color,opacity,stroke,strokeWidth,count,symbol='circle',rotation=0,id,name,value)=>{
+    for(const layer of ordered.value)visitPointLayer(layer,(x,y,radius,color,opacity,stroke,strokeWidth,count,symbol='circle',rotation=0,id,name,value)=>{
       if(radius<=0)return;let fill:string|CanvasPattern=color;
       if(patternOwner){const resolved=getFramePattern(frame,{kind:count>1?'cluster':layer.type,id:id!,name,value:value??null,layerId:layer.id,viewId});if(resolved.status==='invalid')throw resolved.diagnostic;if(resolved.value){const native=patternOwner.get(resolved.value.id,{x,y});if(native.status==='invalid')throw native.diagnostic;fill=native.value;}}
       ctx.beginPath();if(symbol==='circle')ctx.arc(x,y,radius,0,Math.PI*2);else{if(symbol!==lastSymbol||rotation!==lastRotation){contours=pointSymbolContours(symbol,rotation);lastSymbol=symbol;lastRotation=rotation;}for(const vertices of contours){for(let i=0;i<vertices.length;i++){const p=vertices[i]!;if(i===0)ctx.moveTo(x+p.x*radius,y+p.y*radius);else ctx.lineTo(x+p.x*radius,y+p.y*radius);}ctx.closePath();}}ctx.fillStyle=fill;ctx.globalAlpha=opacity;if(symbol==='circle')ctx.fill();else ctx.fill('evenodd');
