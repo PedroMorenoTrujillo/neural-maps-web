@@ -1,3 +1,4 @@
+import {originalRouteAvailability} from './items.js';
 import {mapInteractionRule} from './interaction.js';
 import {getAreaFeature,getMapFeature,getMapPoint,getMapRoute,getMapView,getTilePoint,getVisiblePointAt,getVisiblePointIndex,visibleMapFeatures} from '@neural-maps/core';
 import type {Bounds,MapFrame,MapResult} from '@neural-maps/core';
@@ -68,7 +69,7 @@ export function createMapAccessibility(controller:MapController,options:MapAcces
     const frame=controller.getFrame(),viewId=identity.viewId??'main',view=getMapView(frame,viewId);if(!view)return;const kind=identity.kind;
     if(kind==='region')return regionItem(kind,identity.id,viewId);if(kind==='area')return regionItem(kind,identity.id,viewId,identity.layerId);
     if(kind==='point'||kind==='bubble'||kind==='cluster'){const layer=view.pointLayers.find(layer=>layer.id===identity.layerId),point=getMapPoint(frame,identity.layerId,identity.id,viewId);if(!layer||!point||kind!==(point.count>1?'cluster':layer.type))return;return {ref:identity,label:(point.count>1?'Agrupación de '+point.count+' originales: ':kind==='bubble'?'Burbuja: ':'Punto: ')+point.name+'. '+(point.count>1?'Valor agregado: ':'Valor: ')+valueLabel(point.value)+'.'};}
-    if(kind==='route'){const route=getMapRoute(view,identity.layerId,identity.id,'main');if(!route||!intersects(route.bounds,view.width,view.height))return;return {ref:identity,label:'Ruta: '+route.name+'. Valor: '+valueLabel(route.value)+'.'};}
+    if(kind==='route'){const route=getMapRoute(view,identity.layerId,identity.id,'main');if(!route||!intersects(route.bounds,view.width,view.height))return;const availability=originalRouteAvailability(route,controller.captureState().options);return {ref:identity,label:'Ruta: '+route.name+'. Valor: '+valueLabel(availability==='absent'?undefined:availability==='null'?null:route.value)+'.'};}
     if(kind==='tile'){const tile=getTilePoint(view,identity.layerId,identity.id);if(!tile||!intersects(tile.bounds,view.width,view.height))return;return {ref:identity,label:'Celda: '+tile.name+'. Valor: '+valueLabel(tile.value)+'.'};}
     if(kind==='marker'){const marker=view.markers.find(marker=>marker.id===identity.id);if(!marker||marker.x<0||marker.x>view.width||marker.y<0||marker.y>view.height)return;return {ref:identity,label:'Marcador: '+marker.name+'. Valor: '+valueLabel(marker.value)+'.'};}
     if(kind!=='annotation'||!('layerId' in identity))return;const scene=getMapAnnotations(frame,controller.captureState().options);const annotation=scene.status==='ok'?scene.value.items.find(item=>item.id===identity.id&&item.layerId===identity.layerId&&item.viewId===viewId):undefined;return annotation&&intersects(annotation.bounds,view.width,view.height)?{ref:identity,label:'Anotación: '+annotation.name+'.'}:undefined;

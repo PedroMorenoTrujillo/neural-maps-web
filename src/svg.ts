@@ -10,6 +10,7 @@ import {getMapLabels,validateLabels,planMapLabels} from './labels.js';
 import {validateTooltip} from './tooltip.js';
 import {validateMapInteraction} from './interaction.js';
 import {escapeXml} from './xml.js';
+import {originalRouteAvailability} from './items.js';
 export {escapeXml} from './xml.js';
 import {getColorLegends,validateColorLegend,mapColorScale} from './color-legends.js';
 import {serializeMapColorLegends} from './color-legend-svg.js';
@@ -100,7 +101,7 @@ export function serializeRoutes(frame:MapFrame,options:MapOptions={},namespace='
     if(!marker?.bounds)continue;
     output.append(`<path data-route-marker="${part}" d="${marker.path}" fill="${marker.inheritFill?fill:e(marker.fill)}" stroke="${e(marker.stroke)}" stroke-width="${marker.strokeWidth}" opacity="${route.opacity*marker.opacity}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" pointer-events="none"/>`);
    }
-   output.append(`<title>${e(route.name)}${route.value===null?'':' · '+e(route.value)}</title></g>`);
+   const availability=originalRouteAvailability(route,options),titleValue=availability==='absent'||availability==='null'?null:route.value;output.append(`<title>${e(route.name)}${titleValue===null?'':' · '+e(titleValue)}</title></g>`);
   }
   output.append(mapSlotExportMarker(viewId,{kind:'route',layerId:layer.id})+'</g>');
  }

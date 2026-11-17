@@ -29,6 +29,26 @@ try{
   }
   console.log('Chromium corners:',renderer,custom?'custom order':'default order','passed');
  }
+ // Exercise native RAF rendering and a rapid reversal in a real browser DOM.
+ await page.evaluate(()=>{
+  map.resetView();
+  const points=ok(sdk.preparePointLayer([{id:'a',coordinate:[.3,0],value:0},{id:'b',coordinate:[.6,0],value:null}],{id:'points',cluster:{enabled:true,cellSize:64}}));
+  ok(map.updateOptions({pointLayers:[points],pointRenderer:'svg',layerOrder:undefined,projection:'equirectangular'}));
+  window.originalMotionSource=map.captureState().options.pointLayers[0];
+  window.motion=ok(sdk.createMapClusterMotion(map,{duration:1000}));
+  ok(map.setCamera({zoom:8,panX:0,panY:0}));
+ });
+ assert(await page.evaluate(()=>motion.getState().active),JSON.stringify(await page.evaluate(()=>({state:motion.getState(),count:map.getFrame().pointLayers[0].drawCount}))));await page.waitForTimeout(60);
+ const continuity=await page.evaluate(()=>{
+  const poses=()=>new Map([...document.querySelectorAll('[data-cluster-motion-key]')].map(n=>[n.getAttribute('data-cluster-motion-key'),{xy:n.getAttribute('transform').match(/translate\(([^,]+),([^\)]+)\)/).slice(1).map(Number),opacity:n.getAttribute('opacity')}]));
+  const before=poses(),old=map.getFrame().viewTransform;ok(map.setCamera({zoom:1,panX:0,panY:0}));const next=poses(),now=map.getFrame().viewTransform,scale=now.scale/old.scale;
+  return {active:motion.getState().active,keys:before.size,continuous:[...before].every(([key,p])=>{const q=next.get(key);return q&&q.opacity===p.opacity&&Math.abs(q.xy[0]-(p.xy[0]*scale+now.offsetX-old.offsetX*scale))<1e-7&&Math.abs(q.xy[1]-(p.xy[1]*scale+now.offsetY-old.offsetY*scale))<1e-7}),safe:!document.querySelector('[data-map-cluster-motion] [data-point], [data-map-cluster-motion] [tabindex]'),cleanExport:!map.exportSvg().includes('data-map-cluster-motion')};
+ });
+ assert(continuity.active&&continuity.keys>0&&continuity.continuous&&continuity.safe&&continuity.cleanExport,JSON.stringify(continuity));
+ await page.waitForFunction(()=>!motion.getState().active,{},{timeout:3000});
+ assert(await page.evaluate(()=>motion.getState().reason==='complete'&&!document.querySelector('[data-map-cluster-motion]')&&map.captureState().options.pointLayers[0]===originalMotionSource));
+ await page.emulateMedia({reducedMotion:'reduce'});await page.evaluate(()=>ok(map.setCamera({zoom:8,panX:0,panY:0})));assert.equal(await page.evaluate(()=>motion.getState().reason),'reduced-motion');await page.evaluate(()=>motion.destroy());
+ results.push({clusterNativeRaf:true,rapidReversalContinuous:true,sourceIdentity:true,targetExport:true,reducedMotion:true});console.log('Chromium native RAF cluster split/reversal/reduced motion passed');
  await context.close();
  const phoneContext=await browser.newContext({viewport:{width:600,height:800},deviceScaleFactor:3,isMobile:true,hasTouch:true}),phone=await phoneContext.newPage(),cdp=await phoneContext.newCDPSession(phone);phone.on('pageerror',e=>errors.push(e.message));await phone.goto(url);await phone.waitForFunction(()=>window.ready);
  for(const renderer of ['svg','canvas','webgl']){

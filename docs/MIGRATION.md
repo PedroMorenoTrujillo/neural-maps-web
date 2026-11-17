@@ -44,3 +44,7 @@ Las operaciones de preparación y montaje devuelven resultados tipados. Una entr
 Los módulos opcionales se destruyen con su propietario o explícitamente. Controlar cámara o selección significa recibir propuestas y decidir su aplicación. La selección múltiple exige `selectedId: null` y `selectedArea: null`, para que el estado nativo single no compita con el set del owner.
 
 Los límites y pendientes siguen en el inventario de Core. El prototipo GPU, las animaciones generales de datos/geometría, el catálogo administrativo amplio, el styled mode completo y la validación física de dispositivos/lectores de pantalla no se declaran completos por aparecer una función relacionada en esta tabla.
+
+## Application-owned geographic catalogues
+
+The experimental 0.x `verifiedMapCatalog` export has moved out of the SDK. Core, Web and Angular contain generic catalogue factories and loaders, with no default country dataset or showcase asset metadata. Define your own entries with `createMapCatalog`, or fetch/parse an application-relative or external GeoJSON/TopoJSON URL before `prepareMap`. The private showcase retains its five pinned reference entries and its separate curated international discovery catalogue. Existing source IDs, geography and loaders are unchanged.

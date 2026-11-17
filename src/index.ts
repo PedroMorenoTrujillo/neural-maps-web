@@ -36,7 +36,7 @@ import {renderBubbleLegendsSvg} from './bubble-legend-svg.js';
 import {getMapAnnotations} from './annotations.js';
 import {paintAnnotationOverlay} from './annotation-overlay.js';
 import {mapTooltip} from './tooltip.js';
-import {regionItem,pointItem,routeItem,tileItem,markerItem,routeAnchor} from './items.js';
+import {regionItem,pointItem,routeItem,tileItem,markerItem,routeAnchor,originalRouteContext} from './items.js';
 import type {MapItemContext} from './types.js';
 import {createMapEvents} from './events.js';
 import {resolveMapNavigation} from './navigation.js';
@@ -208,9 +208,9 @@ export function createMap(host:HTMLElement,initialData:PreparedMap,initialOption
   const itemAnchor=(context:MapItemContext):XY|undefined=>context.kind==='point'||context.kind==='bubble'||context.kind==='cluster'?context.point:context.kind==='route'?routeAnchor(context.route):context.kind==='tile'?context.tile:context.kind==='marker'?context.marker:'feature'in context?context.feature.anchor:undefined;
   function inspectRaw(event:Event):{context:MapItemContext;anchor:XY|undefined}|undefined {
     if(options.interaction?.tracking===false)return;
-    const pointer=event as MouseEvent;if(event.type!=='keydown'&&Number.isFinite(pointer.clientX)&&Number.isFinite(pointer.clientY)&&!(pointer.detail===0&&pointer.clientX===0&&pointer.clientY===0)){const pixel=local(pointer),result=queryInteractionItems(frame,pixel.x,pixel.y,{maxItems:1},options.interaction,'tracking'),context=result.status==='ok'?result.value.items[0]:undefined;if(!context)return;return {context,anchor:itemAnchor(context)};}
+    const pointer=event as MouseEvent;if(event.type!=='keydown'&&Number.isFinite(pointer.clientX)&&Number.isFinite(pointer.clientY)&&!(pointer.detail===0&&pointer.clientX===0&&pointer.clientY===0)){const pixel=local(pointer),result=queryInteractionItems(frame,pixel.x,pixel.y,{maxItems:1},options.interaction,'tracking'),raw=result.status==='ok'?result.value.items[0]:undefined;if(!raw)return;const context=originalRouteContext(raw,options);return {context,anchor:itemAnchor(context)};}
     const point=pointTarget(event);if(point){const type=getMapView(frame,point.viewId)?.pointLayers.find(layer=>layer.id===point.layerId)?.type??'point';return {context:pointItem(point,type),anchor:point};}
-    const route=routeTarget(event);if(route)return {context:routeItem(route),anchor:routeAnchor(route)};
+    const route=routeTarget(event);if(route)return {context:routeItem(route,route.viewId??'main',options),anchor:routeAnchor(route)};
     const tile=tileTarget(event);if(tile)return {context:tileItem(tile),anchor:tile};
     const area=areaTarget(event);if(area)return {context:regionItem(area.feature,area.viewId??'main',area.layerId),anchor:area.feature.anchor};
     const viewId=domView(event),markerId=(event.target as Element).closest?.('[data-marker]')?.getAttribute('data-marker'),marker=markerId?getMapView(frame,viewId)?.markers.find(item=>item.id===markerId):undefined;
@@ -221,7 +221,7 @@ export function createMap(host:HTMLElement,initialData:PreparedMap,initialOption
     if(options.interaction?.tracking===false)return;
     if(!original&&!passThrough||original&&mapInteractionRule(options.interaction,original.context).tracking)return original;
     const e=event as MouseEvent;if(!Number.isFinite(e.clientX)||!Number.isFinite(e.clientY))return;const p=local(e),result=queryInteractionItems(frame,p.x,p.y,{maxItems:2},options.interaction,'tracking');if(result.status==='invalid')return;
-    const context=result.value.items[0];if(!context)return;return {context,anchor:itemAnchor(context)};
+    const raw=result.value.items[0];if(!raw)return;const context=originalRouteContext(raw,options);return {context,anchor:itemAnchor(context)};
   }
   function activateItem(context:MapItemContext){
     if(destroyed||!mapInteractionRule(options.interaction,context).selection)return;
@@ -335,7 +335,7 @@ export type * from './patterns.js';
 
 export {createSonificationSpeech} from './sonification-speech.js';
 export type {MapSonificationSpeechOptions,MapSonificationSpeechState,MapSonificationSpeech} from './sonification-speech.js';
-export {createMapCatalog,registerCatalogMaps,resolveCatalogMap,prepareMapCatalogEntry,verifiedMapCatalog,recommendMapView} from '@neural-maps/core';
+export {createMapCatalog,registerCatalogMaps,resolveCatalogMap,prepareMapCatalogEntry,recommendMapView} from '@neural-maps/core';
 export {createPublicSheetSource,createPublicSheetLoader} from './public-sheet.js';
 export type {PublicSheetSourceOptions,PublicSheetLoadContext,PublicSheetSource,PublicSheetLoaderOptions} from './public-sheet.js';
 

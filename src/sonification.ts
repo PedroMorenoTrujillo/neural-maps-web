@@ -1,5 +1,5 @@
-import {prepareSonificationTimeline} from '@neural-maps/core';
-import type {MapFrame,MapResult,PreparedMap,SonificationDatum,SonificationEvent,SonificationOptions,SonificationTimeline} from '@neural-maps/core';
+import {prepareSonificationTimeline,getPreparedRouteAvailability} from '@neural-maps/core';
+import type {MapFrame,MapResult,PreparedMap,PreparedRouteLayer,SonificationDatum,SonificationEvent,SonificationOptions,SonificationTimeline} from '@neural-maps/core';
 import type {MapController,MapOptions} from './types.js';
 
 export type SonificationSource=Readonly<{type:'map'}>|Readonly<{type:'points'|'areas'|'tiles'|'routes';layerId:string}>;
@@ -33,13 +33,18 @@ function selectedModel(options:MapOptions,source:Exclude<SonificationSource,{typ
   if(source.type==='tiles')return options.tileLayers?.find(layer=>layer.id===source.layerId);
   return options.routeLayers?.find(layer=>layer.id===source.layerId);
 }
+const originalRouteRows=new WeakMap<PreparedRouteLayer,readonly SonificationDatum[]>();
+/** Scalar rows only: no source-coordinate copies or new allocation on camera refreshes. */
+function routeRows(model:PreparedRouteLayer):readonly SonificationDatum[]{
+  let rows=originalRouteRows.get(model);if(!rows){rows=Object.freeze(model.routes.map(route=>{const flag=getPreparedRouteAvailability(model,route.id);return Object.freeze({id:route.id,name:route.name??route.id,value:flag==='absent'||flag==='null'?null:route.value??null});}));originalRouteRows.set(model,rows);}return rows;
+}
 function readSource(map:MapController,source:SonificationSource):MapResult<SourceSnapshot>{
   const frame=map.getFrame(),data=map.getData();
   if(source.type==='map')return {status:'ok',value:{data,frame,model:frame.baseFeatures,rows:frame.baseFeatures}};
   const options=map.captureState().options;
   if(source.type==='points'){const model=options.pointLayers?.find(layer=>layer.id===source.layerId);return model?{status:'ok',value:{data,frame,model,rows:model.points as readonly SonificationDatum[]}}:invalid('SONIFICATION_SOURCE_UNAVAILABLE','The requested original point layer does not exist.');}
   if(source.type==='tiles'){const model=options.tileLayers?.find(layer=>layer.id===source.layerId);return model?{status:'ok',value:{data,frame,model,rows:model.data as readonly SonificationDatum[]}}:invalid('SONIFICATION_SOURCE_UNAVAILABLE','The requested original tile layer does not exist.');}
-  if(source.type==='routes'){const model=options.routeLayers?.find(layer=>layer.id===source.layerId);return model?{status:'ok',value:{data,frame,model,rows:model.routes as readonly SonificationDatum[]}}:invalid('SONIFICATION_SOURCE_UNAVAILABLE','The requested original route layer does not exist.');}
+  if(source.type==='routes'){const model=options.routeLayers?.find(layer=>layer.id===source.layerId);return model?{status:'ok',value:{data,frame,model,rows:routeRows(model)}}:invalid('SONIFICATION_SOURCE_UNAVAILABLE','The requested original route layer does not exist.');}
   const model=options.areaLayers?.find(layer=>layer.id===source.layerId);if(!model)return invalid('SONIFICATION_SOURCE_UNAVAILABLE','The requested original area layer does not exist.');
   const values=new Map(model.values.map(row=>[row.featureId,row.value]));
   return {status:'ok',value:{data,frame,model,rows:model.map.features.map(feature=>({id:feature.id,name:feature.name,value:values.get(feature.id)??null}))}};

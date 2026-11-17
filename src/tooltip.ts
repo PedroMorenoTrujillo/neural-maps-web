@@ -1,3 +1,4 @@
+import {originalRouteContext} from './items.js';
 import type {MapDiagnostic,MapFrame,MapQueryOptions,MapResult,XY} from '@neural-maps/core';
 import type {MapItemContext,MapOptions,TooltipContent} from './types.js';
 import {getFrameMapAppearance} from './appearance.js';
@@ -31,7 +32,7 @@ export function mapTooltip(element:HTMLElement,viewport:HTMLElement,frame:()=>Ma
     try{
       if(config?.shared){const at=sample??anchor;if(!at){hide();return;}const result=shared.query(currentFrame,at.x,at.y,typeof config.shared==='object'?config.shared:emptyShared,interaction);if(result.status==='invalid'){error(result.diagnostic.code,result.diagnostic.message);return;}sharedContext=result.value;if(!sharedContext.items.length){hide();return;}
         content=config.sharedFormatter?config.sharedFormatter(sharedContext):{title:sharedContext.primary?.name,lines:[...sharedContext.items.map(item=>item.layerName+' · '+item.name+': '+(item.availability==='absent'?'Sin valor':item.availability==='null'?'Sin datos (null)':formatNumber(item.value))),...(sharedContext.truncated?['Hay más elementos. Aumenta tooltip.shared.maxItems para consultarlos.']:[])]};
-      }else{if(!context){hide();return;}content=config?.formatter?config.formatter(context):context.name+' · '+formatNumber(context.value);}
+      }else{if(!context){hide();return;}const original=originalRouteContext(context,options());content=config?.formatter?config.formatter(original):original.name+' · '+(original.kind==='route'&&original.availability==='absent'?'Sin valor':original.kind==='route'&&original.availability==='null'?'Sin datos (null)':formatNumber(original.value));}
     }catch{error('TOOLTIP_FORMATTER_FAILED','The tooltip formatter failed.');return;}
     if(!alive()||frame()!==currentFrame||options().tooltip!==config||options().interaction!==interaction){hide();return;}
     if(content===null||content===false){hide();return;}const document=element.ownerDocument;

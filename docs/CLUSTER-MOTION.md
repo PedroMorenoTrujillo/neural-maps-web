@@ -48,3 +48,7 @@ Picking, hover, keyboard references, tooltips and selection always use the **acc
 SVG/bitmap/image/PDF/print exports use the final committed scene with no transient duplicates. Native Canvas pixels remain intact while only their CSS visibility is leased. Original SVG glyph opacity is restored only when the lease still owns that value. Cancellation, reduced motion, source changes, map destruction and repeated destruction remove overlays, restore leases and cancel pending RAF callbacks. No late callback can recreate a destroyed map. A successfully constructed owner is automatically destroyed with its map.
 
 Automated tests exercise authentic Core scenes, source memberships, split/merge and reused cell IDs, rapid reversal and between-RAF targets, explicit budgets/reduced motion, custom slots, Canvas cohort rejection, independent clipped insets, PNG resources/count text, committed-frame picking/export and teardown. Injected RAF/Canvas/PNG codecs verify state and DOM commands. Real browser pixel continuity, mobile GPU behavior, hydration and frame rate require separate physical/browser validation.
+
+## Chromium continuity check
+
+The optional `npm run check:browser` also exercises native Chromium RAF, a split followed by a rapid reverse zoom, exact continuity of retained presentation keys after the camera delta, final-scene export, original prepared-source identity, cleanup and a reduced-motion preference change. This complements the injected-clock tests; it is not a physical-device or FPS guarantee.

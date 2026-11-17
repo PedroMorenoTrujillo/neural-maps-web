@@ -1,6 +1,6 @@
 import type {MapCamera,MapDatum,MapFrame,MapMarker,MapRegion,MapResult,PreparedMap,ProjectionInput,PreparedPointLayer,PlannedPoint,PlannedMarker,ColorScale,PreparedRouteLayer,PlannedRoute,PreparedAreaLayer,AreaHit,PreparedTileLayer,TilePoint,Position,Bounds,FitBoundsOptions,PreparedRasterLayer,RasterTile,MapInsetOptions,XY,LabelPosition,PlacedLabel} from '@neural-maps/core';
 export type MapItemKind='region'|'area'|'tile'|'point'|'bubble'|'cluster'|'route'|'marker';
-export type MapItemContext=Readonly<{id:string;name:string;value:number|null;viewId:string;layerId?:string}>&(
+export type MapItemContext=Readonly<{id:string;name:string;value:number|null;/** Original measurement state when its prepared source is known. */availability?:'value'|'null'|'absent';viewId:string;layerId?:string}>&(
   |Readonly<{kind:'region'|'area';feature:MapRegion}>
   |Readonly<{kind:'point'|'bubble'|'cluster';point:PlannedPoint}>
   |Readonly<{kind:'tile';tile:TilePoint}>
