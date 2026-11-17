@@ -1,25 +1,48 @@
-import type {MapFrame,MapResult,XY} from '@neural-maps/core';
+import type {MapDiagnostic,MapFrame,MapQueryOptions,MapResult,XY} from '@neural-maps/core';
 import type {MapItemContext,MapOptions,TooltipContent} from './types.js';
 import {getFrameMapAppearance} from './appearance.js';
+import {sharedTooltipQuery} from './shared-tooltip.js';
 const invalid=(message:string):MapResult<never>=>({status:'invalid',diagnostic:{code:'INVALID_TOOLTIP_OPTIONS',message,path:'options.tooltip'}});
+const emptyShared:MapQueryOptions=Object.freeze({});
+const queryKinds=new Set(['region','area','tile','point','bubble','cluster','route','marker']);
+function validShared(value:unknown):boolean{
+ if(value===undefined||typeof value==='boolean')return true;if(!value||typeof value!=='object'||Array.isArray(value))return false;
+ const o=value as Record<string,unknown>;if(Object.getPrototypeOf(o)!==Object.prototype&&Object.getPrototypeOf(o)!==null||Object.keys(o).some(key=>!('value' in Object.getOwnPropertyDescriptor(o,key)!)))return false;if(Object.keys(o).some(key=>!['kinds','layers','tolerance','maxItems'].includes(key)))return false;
+ if(o.tolerance!==undefined&&(typeof o.tolerance!=='number'||!Number.isFinite(o.tolerance)||o.tolerance<0||o.tolerance>128)||o.maxItems!==undefined&&(typeof o.maxItems!=='number'||!Number.isInteger(o.maxItems)||o.maxItems<1||o.maxItems>256))return false;
+ const dense=(list:unknown[]):boolean=>{for(let i=0;i<list.length;i++){const descriptor=Object.getOwnPropertyDescriptor(list,String(i));if(!descriptor||!('value' in descriptor))return false;}return true;};
+ if(o.kinds!==undefined&&(!Array.isArray(o.kinds)||o.kinds.length>8||!dense(o.kinds)||new Set(o.kinds).size!==o.kinds.length||o.kinds.some(kind=>!queryKinds.has(kind))))return false;
+ if(o.layers!==undefined&&(!Array.isArray(o.layers)||o.layers.length>1000||!dense(o.layers)||new Set(o.layers).size!==o.layers.length||o.layers.some(layer=>typeof layer!=='string'||!layer.trim()||layer.length>2048)))return false;return true;
+}
 export function validateTooltip(options:MapOptions):MapResult<true>{
-  const value=options.tooltip;if(value===undefined)return {status:'ok',value:true};if(!value||typeof value!=='object')return invalid('Expected tooltip options.');
-  if(value.enabled!==undefined&&typeof value.enabled!=='boolean'||value.touch!==undefined&&typeof value.touch!=='boolean'||value.position!==undefined&&!['pointer','point','fixed'].includes(value.position)||value.fixedPosition!==undefined&&!['top-left','top-right','bottom-left','bottom-right'].includes(value.fixedPosition)||value.offset!==undefined&&(!Number.isFinite(value.offset)||value.offset<0||value.offset>200)||value.maxWidth!==undefined&&(!Number.isFinite(value.maxWidth)||value.maxWidth<32||value.maxWidth>1000)||value.formatter!==undefined&&typeof value.formatter!=='function')return invalid('Invalid tooltip positioning, formatter or dimensions.');return {status:'ok',value:true};
+  const value=options.tooltip;if(value===undefined)return {status:'ok',value:true};if(!value||typeof value!=='object'||Array.isArray(value))return invalid('Expected tooltip options.');
+  if(value.enabled!==undefined&&typeof value.enabled!=='boolean'||value.touch!==undefined&&typeof value.touch!=='boolean'||value.position!==undefined&&!['pointer','point','fixed'].includes(value.position)||value.fixedPosition!==undefined&&!['top-left','top-right','bottom-left','bottom-right'].includes(value.fixedPosition)||value.offset!==undefined&&(!Number.isFinite(value.offset)||value.offset<0||value.offset>200)||value.maxWidth!==undefined&&(!Number.isFinite(value.maxWidth)||value.maxWidth<32||value.maxWidth>1000)||value.formatter!==undefined&&typeof value.formatter!=='function'||!validShared(value.shared)||value.sharedFormatter!==undefined&&typeof value.sharedFormatter!=='function'||value.onError!==undefined&&typeof value.onError!=='function')return invalid('Invalid tooltip positioning, formatter or dimensions.');return {status:'ok',value:true};
 }
 /** Text nodes form the only content boundary. A formatter cannot inject executable markup. */
-export function mapTooltip(element:HTMLElement,viewport:HTMLElement,frame:()=>MapFrame,options:()=>MapOptions,bounds:()=>DOMRect,formatNumber:(value:number|null)=>string){
-  let owner:Element|undefined;
+export function mapTooltip(element:HTMLElement,viewport:HTMLElement,frame:()=>MapFrame,options:()=>MapOptions,bounds:()=>DOMRect,formatNumber:(value:number|null)=>string,alive:()=>boolean=()=>true){
+  let owner:Element|undefined;const shared=sharedTooltipQuery();
   function detach(){if(!owner)return;const ids=(owner.getAttribute('aria-describedby')??'').split(/\s+/).filter(id=>id&&id!==element.id);if(ids.length)owner.setAttribute('aria-describedby',ids.join(' '));else owner.removeAttribute('aria-describedby');owner=undefined;}
-  function hide(){element.style.display='none';detach();}
-  return {hide,show(context:MapItemContext,anchor:XY|undefined,pointer?:XY,target?:Element){
-    const appearance=getFrameMapAppearance(frame(),options());element.style.background=appearance.tooltipBackground;element.style.color=appearance.tooltipText;element.style.fontFamily=appearance.fontFamily;
-    const config=options().tooltip;if(config?.enabled===false){hide();return;}
-    let content:string|TooltipContent|null|false;try{content=config?.formatter?config.formatter(context):context.name+' · '+formatNumber(context.value);}catch{hide();return;}
+  function hide(){element.style.display='none';element.removeAttribute('data-tooltip-truncated');element.removeAttribute('data-tooltip-count');shared.clear();detach();}
+  function error(code:string,message:string){hide();if(!alive())return;const diagnostic:MapDiagnostic=Object.freeze({code,message,path:'options.tooltip'});try{options().tooltip?.onError?.(diagnostic);}catch{/* Tooltip observers cannot interrupt input events. */}}
+  return {hide,show(context:MapItemContext|undefined,anchor:XY|undefined,pointer?:XY,target?:Element,sample?:XY){
+    const currentFrame=frame(),config=options().tooltip;if(!alive()||config?.enabled===false){hide();return;}
+    const appearance=getFrameMapAppearance(currentFrame,options());element.style.background=appearance.tooltipBackground;element.style.color=appearance.tooltipText;element.style.fontFamily=appearance.fontFamily;
+    let content:string|TooltipContent|null|false,sharedContext:import('./shared-tooltip.js').MapSharedTooltipContext|undefined;
+    try{
+      if(config?.shared){const at=sample??anchor;if(!at){hide();return;}const result=shared.query(currentFrame,at.x,at.y,typeof config.shared==='object'?config.shared:emptyShared);if(result.status==='invalid'){error(result.diagnostic.code,result.diagnostic.message);return;}sharedContext=result.value;if(!sharedContext.items.length){hide();return;}
+        content=config.sharedFormatter?config.sharedFormatter(sharedContext):{title:sharedContext.primary?.name,lines:[...sharedContext.items.map(item=>item.layerName+' · '+item.name+': '+(item.availability==='absent'?'Sin valor':item.availability==='null'?'Sin datos (null)':formatNumber(item.value))),...(sharedContext.truncated?['Hay más elementos. Aumenta tooltip.shared.maxItems para consultarlos.']:[])]};
+      }else{if(!context){hide();return;}content=config?.formatter?config.formatter(context):context.name+' · '+formatNumber(context.value);}
+    }catch{error('TOOLTIP_FORMATTER_FAILED','The tooltip formatter failed.');return;}
+    if(!alive()||frame()!==currentFrame||options().tooltip!==config){hide();return;}
     if(content===null||content===false){hide();return;}const document=element.ownerDocument;
-    if(typeof content==='string'){if(content.length>16000){hide();return;}element.textContent=content;}
-    else if(content&&typeof content==='object'&&Array.isArray(content.lines)&&content.lines.length<=128&&content.lines.every(line=>typeof line==='string'&&line.length<=4000)&&(content.title===undefined||typeof content.title==='string'&&content.title.length<=4000)){
-      element.replaceChildren();if(content.title!==undefined){const title=document.createElement('strong');title.textContent=content.title;title.style.display='block';element.append(title);}for(const line of content.lines){const row=document.createElement('div');row.textContent=line;element.append(row);}
-    }else{hide();return;}
+    try{
+      if(typeof content==='string'){if(content.length>(sharedContext?65536:16000)){error('TOOLTIP_CONTENT_BUDGET','The tooltip text exceeds its character budget.');return;}element.textContent=content;}
+      else if(content&&typeof content==='object'&&Array.isArray(content.lines)&&content.lines.length<=(sharedContext?257:128)&&content.lines.every(line=>typeof line==='string'&&line.length<=4000)&&(content.title===undefined||typeof content.title==='string'&&content.title.length<=4000)){
+        if(sharedContext&&content.lines.reduce((n,line)=>n+line.length,content.title?.length??0)>65536){error('TOOLTIP_CONTENT_BUDGET','The structured tooltip exceeds its character budget.');return;}
+        element.replaceChildren();if(content.title!==undefined){const title=document.createElement('strong');title.textContent=content.title;title.style.display='block';element.append(title);}for(const line of content.lines){const row=document.createElement('div');row.textContent=line;element.append(row);}
+      }else{error('INVALID_TOOLTIP_CONTENT','Expected bounded plain text or structured text.');return;}
+    }catch{error('INVALID_TOOLTIP_CONTENT','Unable to read tooltip content.');return;}
+    if(!alive()||frame()!==currentFrame||options().tooltip!==config){hide();return;}
+    if(sharedContext){element.setAttribute('data-tooltip-count',String(sharedContext.items.length));element.setAttribute('data-tooltip-truncated',String(sharedContext.truncated));}else{element.removeAttribute('data-tooltip-count');element.removeAttribute('data-tooltip-truncated');}
     if(owner!==target)detach();owner=target;if(owner){const ids=new Set((owner.getAttribute('aria-describedby')??'').split(/\s+/).filter(Boolean));ids.add(element.id);owner.setAttribute('aria-describedby',[...ids].join(' '));}
     const box=viewport.getBoundingClientRect(),drawing=bounds(),width=box.width||drawing.width||frame().width,height=box.height||drawing.height||frame().height,gap=config?.offset??12;
     element.style.maxWidth=Math.max(1,Math.min(config?.maxWidth??240,width-16))+'px';element.style.maxHeight=Math.max(1,height-16)+'px';element.style.overflow='hidden';element.style.whiteSpace='pre-line';element.style.boxSizing='border-box';element.style.display='block';

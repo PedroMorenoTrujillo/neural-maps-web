@@ -1,4 +1,5 @@
 import type {MapResult,MapDatum,PreparedAreaLayer,PreparedPointLayer,PreparedRouteLayer,PreparedTileLayer,Position} from '@neural-maps/core';
+import {getPreparedPointAvailability,getPreparedRouteAvailability} from '@neural-maps/core';
 import type {MapController} from './types.js';
 import {escapeXml} from './xml.js';
 
@@ -59,11 +60,11 @@ export function buildMapDataTable(map:MapController,options:MapDataExportOptions
     for(const selected of layers){const lead:readonly MapDataCell[]=[selected.id,selected.name,!hidden.has(selected.id)];
       if(source.type==='points'){
         const layer=selected as PreparedPointLayer;reserve(layer.regionData?.length??layer.points.length);
-        if(layer.regionData){const points=new Map(layer.points.map(point=>[point.id,point]));for(const record of layer.regionData){const id=record.id??record.featureId,point=points.get(id);add([...lead,id,point?.name??null,record.value,availability(record.value),'region-bubble',point?.coordinate[0]??null,point?.coordinate[1]??null,!!point,record.featureId]);}}
-        else for(const point of layer.points)add([...lead,point.id,point.name??point.id,normalized(point.value),availability(point.value),layer.type,point.coordinate[0],point.coordinate[1],true,null]);
+        if(layer.regionData){const points=new Map(layer.points.map(point=>[point.id,point]));for(const record of layer.regionData){const id=record.id??record.featureId,point=points.get(id),present=getPreparedPointAvailability(layer,id)??availability(record.value);add([...lead,id,point?.name??null,present==='absent'?null:record.value,present,'region-bubble',point?.coordinate[0]??null,point?.coordinate[1]??null,!!point,record.featureId]);}}
+        else for(const point of layer.points){const present=getPreparedPointAvailability(layer,point.id)??availability(point.value);add([...lead,point.id,point.name??point.id,present==='absent'?null:normalized(point.value),present,layer.type,point.coordinate[0],point.coordinate[1],true,null]);}
       }else if(source.type==='areas'){const layer=selected as PreparedAreaLayer,cells=layer.cellData?new Map(layer.cellData.map(cell=>[cell.id,cell.coordinate])):undefined;geoRows(layer.map.features,layer.values,lead,layer.kind,cells);}
       else if(source.type==='tiles'){const layer=selected as PreparedTileLayer;reserve(layer.data.length);for(const tile of layer.data)add([...lead,tile.id,tile.name??tile.id,tile.value,availability(tile.value),'tile',tile.x,tile.y]);}
-      else{const layer=selected as PreparedRouteLayer;reserve(layer.routes.length);for(const route of layer.routes)add([...lead,route.id,route.name??route.id,normalized(route.value),availability(route.value),layer.type,routeCoordinates(route.coordinates,limits.characters-characters)]);}
+      else{const layer=selected as PreparedRouteLayer;reserve(layer.routes.length);for(const route of layer.routes){const present=getPreparedRouteAvailability(layer,route.id)??availability(route.value);add([...lead,route.id,route.name??route.id,present==='absent'?null:normalized(route.value),present,layer.type,routeCoordinates(route.coordinates,limits.characters-characters)]);}}
     }
   }
   return Object.freeze({schema:'neural-map-table/1',title,source,columns,rows:Object.freeze(rows),rowCount:rows.length,unmatchedCount});

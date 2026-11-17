@@ -30,6 +30,10 @@ export interface MapTooltipOptions {
   readonly offset?:number;readonly maxWidth?:number;readonly touch?:boolean;
   /** Text or structured text only. Returning null/false suppresses the tooltip. */
   readonly formatter?:(context:MapItemContext)=>string|TooltipContent|null|false;
+  /** Include one topmost item per visible layer in the topmost owning view. */
+  readonly shared?:boolean|import('@neural-maps/core').MapQueryOptions;
+  readonly sharedFormatter?:(context:import('./shared-tooltip.js').MapSharedTooltipContext)=>string|TooltipContent|null|false;
+  readonly onError?:(diagnostic:import('@neural-maps/core').MapDiagnostic)=>void;
 }
 export interface RasterTileEvent {readonly layerId:string;readonly tile:RasterTile;readonly status:'loaded'|'error';}
 export interface MapColorLegendContext {readonly kind:'map'|'area'|'tile';readonly layerId:string|undefined;readonly name:string;}
@@ -101,7 +105,9 @@ export interface MapOptions {
   readonly tileLayers?:readonly PreparedTileLayer[];readonly onTileSelect?:(tile:TilePoint)=>void;
   readonly areaLayers?:readonly PreparedAreaLayer[];readonly selectedArea?:Readonly<{layerId:string;featureId:string}>|null;readonly onAreaSelect?:(hit:AreaHit|undefined)=>void;
   readonly data?:readonly MapDatum[];readonly markers?:readonly MapMarker[];readonly pointLayers?:readonly PreparedPointLayer[];readonly routeLayers?:readonly PreparedRouteLayer[];readonly onRouteSelect?:(route:PlannedRoute)=>void;
-  readonly pointRenderer?:'svg'|'canvas'|'auto';readonly canvasThreshold?:number;
+  readonly pointRenderer?:'svg'|'canvas'|'webgl'|'auto';readonly canvasThreshold?:number;
+  /** Optional GPU failures fall back per view to Canvas2D, then SVG. */
+  readonly onPointRendererFallback?:(diagnostic:import('@neural-maps/core').MapDiagnostic,viewId:string)=>void;
   readonly colorScale?:ColorScale;
   readonly onPointSelect?:(point:PlannedPoint)=>void;readonly clusterZoom?:boolean;readonly onClusterSelect?:(point:PlannedPoint)=>boolean|void;
   readonly zoomLimits?:readonly [number,number];readonly selectedId?:string|null;readonly camera?:MapCamera;readonly colors?:Readonly<Record<string,string>>;

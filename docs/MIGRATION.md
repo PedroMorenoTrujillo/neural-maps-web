@@ -5,6 +5,7 @@ El inventario compara comportamientos. Neural mantiene sus propios modelos, moto
 | Comportamiento de referencia | API Neural |
 | --- | --- |
 | Mapas GeoJSON/TopoJSON | `prepareMap`, `planWebMap`, `createMap` |
+| CRS original proyectado / legacy | `prepareProjectedMap`, convertidor explícito para CRS adicionales |
 | Geometrías inline o reutilizadas | `prepareMapSeries`, `prepareAreaLayer` |
 | Unión de datos / keys / posición | `joinMapData`, `normalizeMapRows`, `readMapTable` |
 | Valores preparados reutilizables | `prepareMapData`; Web compila sus arrays aceptados internamente |
@@ -13,11 +14,12 @@ El inventario compara comportamientos. Neural mantiene sus propios modelos, moto
 | Mostrar todas las áreas / filtros | `regionVisibility` con modos `all` y `matched`, whitelist y exclusiones |
 | Mappoint / mapbubble | `preparePointLayer`, `prepareRegionBubbleLayer`, parches por ID |
 | Mapline / flowmap | `prepareRouteLayer`, `prepareFlowLayer`, `rebindFlowLayer` |
-| Geoheatmap / tilemap | `prepareGeoHeatmapLayer`, `prepareTileLayer`; interpolación como representación separada |
+| Geoheatmap / tilemap | `prepareGeoHeatmapLayer`, `prepareTileLayer`, `prepareHeatmapLayerGrid`, `createHeatmapOverlay` |
 | Fondos tiledwebmap | `prepareRasterLayer`, `prepareProviderRasterLayer` |
 | Clustering | Opciones `cluster` de la capa de puntos y pertenencia a originales |
 | Color axis / bubble legend | `colorScale`, `colorLegend`, `bubbleLegend`, descriptores compartidos |
 | Etiquetas / tooltip | Opciones `labels` y `tooltip` con contextos tipados y contenido seguro |
+| Tooltip compartido | `queryMapItems`, `querySharedTooltip`, `tooltip.shared` y `sharedFormatter` |
 | Anotaciones | `prepareAnnotationLayer`, `getMapAnnotations`, JSON de anotaciones |
 | Pies/donuts sobre regiones | `createNeuralChartsComposition` con `createChart` inyectado |
 | Drilldown | `createDrilldown` y snapshots de niveles |
@@ -29,10 +31,12 @@ El inventario compara comportamientos. Neural mantiene sus propios modelos, moto
 | Sonificación | `createSonification`, navegación por eventos/IDs, earcons y voz opcional reservada |
 | Exportación | SVG, imágenes, PDF raster, datos tabulares, MIDI/WAV, impresión y fullscreen |
 | Movimiento opcional | `createMapMotion`: cámara, easing, cancelación y movimiento reducido |
+| Responsive opcional | `createMapResponsive`: condiciones de dimensión y restauración selectiva |
+| Puntos WebGL2 opcionales | `pointRenderer: 'webgl'`, fallback independiente a Canvas2D/SVG por vista |
 | Carga CSV / hojas publicadas / en vivo | `readMapCsv`, `createPublicSheetSource`, `createDataLoader` |
 | Catálogo y recursos | `verifiedMapCatalog`, `createMapCatalogLoader`, política explícita de cachés |
 
-Cada factory devuelve un resultado tipado. Una entrada inválida se revisa antes de reemplazar la escena aceptada. Las mediciones no asociadas, valores ausentes y entidades ocultas permanecen disponibles para inspección/exportación.
+Las operaciones de preparación y montaje devuelven resultados tipados. Una entrada inválida se revisa antes de reemplazar la escena aceptada. Las mediciones no asociadas, valores ausentes y entidades ocultas permanecen disponibles para inspección/exportación.
 
 Los módulos opcionales se destruyen con su propietario o explícitamente. Controlar cámara o selección significa recibir propuestas y decidir su aplicación. La selección múltiple exige `selectedId: null` y `selectedArea: null`, para que el estado nativo single no compita con el set del owner.
 

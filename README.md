@@ -19,7 +19,7 @@ if (geographic.status === 'ok' && points.status === 'ok') {
 }
 ```
 
-Canvas is selected automatically at 2,000 visible drawing items and falls back to SVG if a 2D context is unavailable. Server/export SVG uses the same Core scene. `exportPointsCsv()` includes original offscreen and clustered point rows. Physical-device, real-browser and screen-reader acceptance remain pending; current integration checks use Node/linkedom and mocked Canvas.
+Canvas is selected automatically at 2,000 visible drawing items and falls back to SVG if a 2D context is unavailable. Explicit `pointRenderer: 'webgl'` enables a bounded WebGL2 point backend; it uses a separate GPU surface per main/inset view and falls back independently to Canvas2D, then SVG. `onPointRendererFallback(diagnostic, viewId)` and `data-point-renderer` / `data-point-renderer-fallback` expose the actual choice. GPU mode is opt-in and has no real-driver/FPS acceptance yet; see [WebGL details](docs/WEBGL.md). Server/export SVG uses the same Core scene. `exportPointsCsv()` includes original offscreen and clustered point rows. Physical-device, real-browser and screen-reader acceptance remain pending; current integration checks use Node/linkedom and mocked Canvas.
 
 ## Additional local APIs
 
@@ -172,3 +172,9 @@ Run `node tooling/benchmark-snapshots.mjs` after building for a 100,000-measurem
 ## Themes, region styles and export composition
 
 Neural Maps owns light, dark and high-contrast skins, partial themes, source-region styles/states, font propagation, scoped CSS tokens and optional source credits. Source values/IDs remain unchanged. See [docs/APPEARANCE.md](docs/APPEARANCE.md) for the API, merge order, export-layer phases, root `setCamera` proposals and limits of external CSS overrides.
+
+Shared overlap tooltips are optional through `tooltip.shared`, with a separate typed `sharedFormatter`. `querySharedTooltip` exposes bounded original items, exact zero/null/absent availability, explicit truncation and geographic/planar/grid coordinate spaces. See [shared tooltip API](docs/SHARED-TOOLTIPS.md).
+
+Responsive presentation is an optional `createMapResponsive` owner. Rules apply bounded dimension conditions, preserve external changes and restore only their own options; see [responsive rules](docs/RESPONSIVE.md). Live geographic cell interpolation uses `prepareHeatmapLayerGrid` and `createHeatmapOverlay`, with original picking, cancellation and current-image exports; see [interpolation](docs/HEATMAP-INTERPOLATION.md).
+
+CSV point/route/tile exports append an `availability` column. Point CSV also appends `source_feature_id` and keeps region-bubble rows without an anchor, leaving their coordinate fields empty. Existing leading columns retain their order; consumers should resolve columns by header.

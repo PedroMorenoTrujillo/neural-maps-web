@@ -4,37 +4,32 @@ Interpolation is a visual measurement field. It never adds regions, provinces, a
 
 ```ts
 import {
-  prepareHeatmapGrid,
-  renderHeatmapImage,
-  encodeHeatmapImage,
-  serializeHeatmapImage,
+  prepareHeatmapLayerGrid,
+  createHeatmapOverlay,
 } from '@neural-maps/web';
 
-// Use the same original cells and explicitly declared steps as prepareGeoHeatmapLayer.
-const prepared = prepareHeatmapGrid(originalCells, {
-  colSize: 2,
-  rowSize: 2,
+// sourceLayer is the existing prepared GeoHeatmap layer installed in map.
+// Its declared cell size and currently applied values remain authoritative.
+const prepared = prepareHeatmapLayerGrid(sourceLayer, {
   missing: 'transparent',
   irregular: 'reject',
   wrapLongitude: false,
 });
 if (prepared.status === 'ok') {
-  const cancellation = new AbortController();
-  const image = await renderHeatmapImage(map.getFrame(), prepared.value, {
-    viewId: 'main',
+  const overlay = createHeatmapOverlay(map, prepared.value, {
+    layerId: sourceLayer.id,
     method: 'bilinear',
     colorScale: {colors: ['#e2edff', '#1559cf']},
     resolution: 1,
     maxPixels: 1_048_576,
-    signal: cancellation.signal,
   });
-  if (image.status === 'ok') {
-    const png = encodeHeatmapImage(image.value, map.getElement().ownerDocument);
-    if (png.status === 'ok') {
-      const svgElement = serializeHeatmapImage(png.value, 'root');
-      // An owning renderer inserts this checked image into its intended layer.
-      // Image placement and current-frame identity are available in image.value.
+  if (overlay.status === 'ok') {
+    const ready = await overlay.value.whenReady();
+    if (ready.status === 'ok') {
+      const svg = map.exportSvg(); // Includes the ready interpolated field.
     }
+    // overlay.value.setEnabled(false) restores original vector cell visuals.
+    // overlay.value.destroy() releases this owner's images and subscriptions.
   }
 }
 ```
@@ -43,7 +38,9 @@ The pure grid functions belong to Core. Web supplies projected pixel rendering, 
 
 ## Source validation and estimates
 
-Each source ID and coordinate must identify one observation. Repeated coordinates and collisions in the declared lattice fail explicitly; an application must choose its own aggregation rule first. Values must be finite or explicit null. Zero remains a measured value. An absent lattice node remains distinct from a source node whose value is null. Returned buffer copies expose that distinction through source indices and validity masks.
+Each source ID and coordinate must identify one observation. Repeated coordinates and collisions in the declared lattice fail explicitly; an application must choose its own aggregation rule first. Measured values must be finite. Zero, explicit null and an absent applied row remain distinct. An absent lattice location also remains distinct from an original source cell whose applied measurement is absent. Buffer copies expose source indices, validity masks and `sourceAvailability` codes: 0 absent, 1 null, 2 measured.
+
+`prepareHeatmapLayerGrid` reads coordinates/names from `cellData` and applied values from `layer.values`. Data overrides therefore control interpolation and match the original-cell tooltip. Raw `cellData` measurements remain unchanged. Missing override rows stay absent; unmatched override IDs never become cells. Defaults use the source's immutable `cellSize` metadata, including polar cells whose geometry is clipped; grid steps are not inferred from clipped polygons.
 
 The default alignment tolerance is `1e-7` of a grid step and is configurable from zero to `.01`. `maxAlignmentError` reports the observed error. Source coordinates are retained exactly. Sampling uses the declared lattice after accepting that tolerance. Edge values extend to the original outer cells' half-step footprint; sampling beyond that extent stays transparent.
 
@@ -53,7 +50,7 @@ Irregular source centers fail by default. `irregular: 'nearest'` explicitly sele
 
 `wrapLongitude: true` selects the shorter continuous longitude arc around a crossing of the antimeridian. A complete 360-degree lattice also interpolates periodically across its seam. Partial grids keep their own extent. `-180` and `180` alias one coordinate when wrapping is enabled, so duplicate observations there fail instead of being merged silently.
 
-`sampleHeatmapGrid` and `sampleHeatmapPixel` expose `kind`, `derived` and original contributors/weights. At original cell centers, the original value and ID remain available. In between, the derived result is explicitly labeled. Existing `hitTestArea` continues to identify the original measured cell geometry; the numerical image does not replace that picking model.
+`sampleHeatmapGrid`, `sampleHeatmapPixel` and the overlay's `sample(x, y)` expose `kind`, `derived` and original contributors/weights. At original cell centers, the currently applied value and original ID remain available. In between, the derived result is explicitly labeled. Existing `hitTestArea` continues to identify the original measured cell geometry; the numerical image does not replace that picking model. Optional source-ID masks restrict each view to its actually drawn original-cell footprints. Interpolation neighbors remain original measurements, and moving a cell to an inset does not duplicate its visual footprint in the main view.
 
 ## Projection, colors and bounded work
 
@@ -63,12 +60,26 @@ Colors come from the same Core compiler as vector cells. Gradient stops are pars
 
 Default Core budgets allow 100,000 source cells, one million lattice nodes and 64 MiB of reserved typed-array storage. Explicit upper limits are one million sources and 4,194,304 nodes. `bufferBytes` accounts for owned numeric storage and reserved nearest indices; JavaScript object overhead and per-sampler scratch storage are additional. Buffer exports are fresh transferable copies.
 
-Web defaults to one image pixel per logical view pixel and one million output pixels. Density is explicit; exceeding a requested pixel/byte budget fails rather than silently reducing detail. RGBA uses four bytes per pixel, or twelve with the optional numerical value buffer. Transparent pixels have no numerical sample even though the corresponding numerical storage slot is zero. The caller owns these output arrays.
+Web defaults to one image pixel per logical view pixel and one million output pixels. Density is explicit; exceeding a requested pixel/byte budget fails rather than silently reducing detail. RGBA uses four bytes per pixel, or twelve with the optional numerical value buffer. A source-ownership mask reserves one byte per original cell when needed. Transparent pixels have no numerical sample even though the corresponding numerical storage slot is zero. The caller owns these output arrays.
+
+The default `maxWork` budget is 16,777,216 estimated pixel, source-ownership and scanline field-edge visits. Its preflight also bounds expensive field masks when the output image is small. Polygon preprocessing yields and accepts cancellation before image rows are allocated. Output flags and the original cancellation signal are captured before asynchronous work, so incidental caller mutations cannot increase the accepted buffer allocation.
 
 Rendering yields between bounded row chunks and accepts `AbortSignal`. Progress callbacks report completed rows. A latest-request owner should abort prior renders and compare the captured frame before installing a result. Canvas encoding allocates a temporary bitmap only when explicitly requested and releases it on success or failure. PNG images are self-contained data URLs, so SVG/raster export needs no external image provider for this field.
 
-The rendering and inspection APIs are available independently. Automatic mounting into an existing heatmap layer and its lifecycle must be provided by the owning renderer. Worker dispatch and custom-projection serialization remain pending. Canvas/image encoding, fonts and visual acceptance require real-browser/device checks.
+## Existing-layer ownership and exports
+
+`createHeatmapOverlay` binds to an existing prepared GeoHeatmap layer. It validates grid identities, coordinates, declared sizes and currently applied values before changing visuals. A source update creates a new grid while preserving older immutable models. Changes to the declared cell size use that metadata directly. Individual source color overrides require an explicit numerical interpolation palette so colors are not silently discarded.
+
+The owner hides only that layer's DOM visuals. Core geometry, original-cell picking and source data remain available. Ready images are inserted before routes, labels, points and annotations. Insets retain their own projection, camera, clipping and source assignment. Same-view appearance updates reuse the image; actual data, palette, projection, camera, dimensions and field changes schedule a replacement. Latest requests abort older chunks and wait for them to settle before allocating new buffers.
+
+`getState()` reports pending, ready, error, hidden, disabled or destroyed. `whenReady()` resolves the current request with `MapResult`; superseded requests resolve with a cancellation diagnostic. The owner never silently shows vector source cells underneath a pending or failed interpolation. Disabling or destroying it restores the original source styles and removes its image nodes, subscriptions and export hooks.
+
+Geometry export hooks replace the original vector layer only when the corresponding image is ready. A guard rejects pending, stale or failed exports explicitly. SVG, PNG/JPEG/WebP, PDF and printing therefore use the same current field. Call `whenReady()` before requesting a download. Hidden/removed source layers do not block exports of another view. Invalid option/grid updates preserve the previous accepted image; actual rendering errors expose diagnostics and support explicit `refresh()` recovery.
+
+Aggregate defaults bound all views to 4,194,304 pixels, 64 MiB of typed buffers and 32 million encoded PNG characters. Ready image budgets reserve ownership masks used by cached derived-value inspection. Starting a replacement or reporting an error releases those inspector caches. Source polygon planning and existing vector DOM are still retained for original-cell behavior; this owner does not claim to remove their baseline cost.
+
+The low-level `renderHeatmapImage`, `sampleHeatmapPixel`, `encodeHeatmapImage` and `serializeHeatmapImage` APIs remain available independently. Worker dispatch and custom-projection serialization remain pending. Canvas/image encoding, fonts and visual acceptance require real-browser/device checks.
 
 ## Local numerical measurement
 
-A local Node CPU run used 100,000 original cells, three warmups and seven measured batches. Preparing the regular grid took 277 ms and reserved 3.9 MB of typed buffers. A batch of 100,000 bilinear value/color writes took a median 14.9 ms and p90 24.9 ms. Producing a projected 400 × 240 RGBA image took a median 31.9 ms and p90 35.9 ms, using 384 KB of output storage. This measures numerical CPU work in this environment; browser paint, GPU, memory overhead and mobile interaction require separate measurements.
+A local Node CPU run used 100,000 original cells, three warmups and seven measured batches. A cold preparation took 517 ms and reserved 3.9 MB of typed buffers. A batch of 100,000 bilinear value/color writes took a median 16.5 ms and p90 18.3 ms. Producing a projected 640 × 320 RGBA image took a median 51.6 ms and p90 150.6 ms, using 819,200 bytes of output storage. The tail includes environment/GC variability. This measures numerical CPU work; Canvas encoding, browser paint, GPU, JavaScript object memory and mobile interaction require separate measurements.

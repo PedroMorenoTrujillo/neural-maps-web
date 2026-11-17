@@ -1,8 +1,20 @@
-# Optional WebGL2 point prototype
+# Optional WebGL2 point renderer
 
-This module implements phase 1: a dedicated GPU drawing owner in `src/webgl.ts`. It has no package-root export or controller integration yet. Phase 2 belongs to the parent renderer: explicit selection of the optional backend, separate GPU/Canvas2D surfaces, fallback visibility, view clipping, ordering, exports and interaction. Existing SVG/Canvas2D rendering remains the product path until that integration and real GPU checks pass.
+`pointRenderer: 'webgl'` selects an optional WebGL2 backend in `createMap`. Automatic selection continues to use the existing SVG/Canvas2D policy; GPU selection is explicit until real browser/GPU validation is complete. Each main/inset view owns a separate GPU surface and can independently fall back to Canvas2D, then complete SVG. Geographic data, original IDs and CPU picking do not depend on the drawing backend.
 
-Proposed module contract:
+```ts
+const result = createMap(host, preparedMap, {
+  pointLayers: [preparedPoints],
+  pointRenderer: 'webgl',
+  onPointRendererFallback(diagnostic, viewId) {
+    console.info(viewId, diagnostic.code);
+  }
+});
+```
+
+The actual view backend is exposed on `.nm-map-surface` / `[data-map-inset]` as `data-point-renderer="webgl|canvas|svg"`; fallback adds `data-point-renderer-fallback` with its diagnostic code. The observer runs after painting, deduplicates an unchanged diagnostic per view, catches observer exceptions, and does not run after destruction. Recovery clears the fallback attribute. No GPU is requested for `auto`, `canvas` or `svg`.
+
+The lower-level owner is also exported for integrations that manage their own surfaces and budgets:
 
 ```ts
 createWebglPointRenderer(canvas, {
@@ -45,16 +57,20 @@ The default limit is one million instances. `maxBufferBytes` bounds retained CPU
 
 This is a payload budget, not a promise about physical driver memory, framebuffer storage, transient reallocations, shader/program allocations or JavaScript heap overhead. Device-pixel ratio is capped at 3, dimensions at the supported renderbuffer limit/8192, and bitmap area at 16,777,216 pixels. The bounded color parser uses a FIFO cache of six-digit Core HEX colors; cache size 0 disables storage.
 
-Cluster count labels and patterns actually assigned to visible points/bubbles require fallback in phase 1. They are never silently omitted. Region-only patterns do not force fallback, and their rules can skip per-point capability resolution. Pattern callbacks already captured by the frame are not rerun by the GPU renderer. A frame that exceeds budgets or has unsupported point content is rejected before any instance draw, and old GPU content is cleared. Future valid frames can use the same owner.
+Cluster count labels and patterns actually assigned to visible points/bubbles require fallback. They are never silently omitted. Region-only patterns do not force fallback, and their rules can skip per-point capability resolution. Pattern callbacks already captured by the frame are not rerun by the GPU renderer. A frame that exceeds budgets or has unsupported point content is rejected before any instance draw, and old GPU content is cleared. Future valid frames can use the same owner.
 
-SVG export must continue through the existing CPU/Core serializer, with its full original point data. GPU readback is not an export source. CPU hit testing, keyboard navigation and source identities remain unchanged. Integration must keep selection/hover overlays and labels above the appropriate drawing surfaces.
+SVG export continues through the existing CPU/Core serializer, with its full original point data. GPU readback is not an export source. CPU hit testing, keyboard navigation and source identities remain unchanged. Controller integration retains the existing SVG scene and its markers, routes and labels; annotation/selection overlays remain above the point bitmap, inset backgrounds and field masks retain their existing placement, and gestures transform only the active point surface.
 
 ## Lifecycle
+
+Controller integration immediately hides a lost GPU surface and queues a bounded, coalesced repaint onto the fallback surface. It removes inactive GPU owners when switching away from WebGL and disposes all view surfaces when an inset or map is removed. Pending invalidation cannot revive a destroyed map.
 
 The owner subscribes to `webglcontextlost` and `webglcontextrestored`. Loss calls `preventDefault`, drops invalid GPU handles and requests fallback. CPU staging can remain for bounded reuse. Restoration requests invalidation; shaders, uniforms, VAO and buffer are recreated lazily on the next paint. `dispose` removes listeners, deletes valid GPU objects, releases staging/cache references, clears the bitmap and is idempotent. A disposed canvas can receive a new owner; one canvas cannot have two simultaneous owners.
 
 ## Evidence and remaining validation
 
 Node tests use a mock GPU and real Core frames. They cover context/capability failure, shader compile and program link failure cleanup, uniform data from all seven Core glyphs, bubble area radii and zero/null/negative values, opacity/color/rotation attributes, bounded buffer reuse/growth, fallback for clusters/assigned point patterns, permitted region-only patterns, context loss/restoration, disposal, dense streamed layers and input validation.
+
+Eight additional controller tests cover explicit opt-in, separate main/inset GPU surfaces, CPU callbacks, unchanged coast nodes, SVG/CSV export, per-view cluster fallback, patterned SVG fallback, context loss/restoration, mode changes, observer deduplication, touch previews and complete final SVG fallback.
 
 Mocks verify commands and metadata. They do not compile GLSL on a driver, rasterize pixels, measure GPU memory or establish FPS. Required next checks are real WebGL2 compilation across desktop/mobile browsers; image comparisons for every glyph/rotation/radius/stroke/opacity/DPR including concave symbols; `WEBGL_lose_context` restoration; exact fallback surface switching and inset masks; and browser performance/memory measurements on representative hardware. No performance advantage or complete rendering parity is claimed by this prototype.
