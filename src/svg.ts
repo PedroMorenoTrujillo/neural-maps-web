@@ -3,7 +3,7 @@ import type {MapFrame,MapResult,PreparedMap,MapRegion,PlannedPoint,MapInsetFrame
 import type {MapOptions} from './types.js';
 import {planMapPatterns,getFrameMapPatterns,getFramePatternFill,prepareMapPatterns,getPatternFill,serializePatternDefinitions} from './patterns.js';
 import type {MapPatternContext} from './patterns.js';
-import {getMapLabels,validateLabels} from './labels.js';
+import {getMapLabels,validateLabels,planMapLabels} from './labels.js';
 import {validateTooltip} from './tooltip.js';
 import {validateMapInteraction} from './interaction.js';
 import {escapeXml} from './xml.js';
@@ -19,9 +19,8 @@ import {getPlanningMapData} from './measurements.js';
 import {mapViewExportMarker} from './export-markers.js';
 import {validateLayerLabels,mapLayerLabel} from './layer-labels.js';
 import {serializeAnnotations} from './annotation-svg.js';
-export function planWebMap(data:PreparedMap,options:MapOptions={},width=800):MapResult<MapFrame>{
+export function validateWebMapOptions(options:MapOptions):ReturnType<typeof resolveMapAppearance>{
   const layerLabels=validateLayerLabels(options);if(layerLabels.status==='invalid')return layerLabels;
-  const measurements=getPlanningMapData(options.data);if(measurements.status==='invalid')return measurements;
   const appearance=resolveMapAppearance(options);if(appearance.status==='invalid')return appearance;
   const navigation=resolveMapNavigation(options.navigation);if(navigation.status==='invalid')return navigation;
   const colorLegend=validateColorLegend(options);if(colorLegend.status==='invalid')return colorLegend;
@@ -32,8 +31,13 @@ export function planWebMap(data:PreparedMap,options:MapOptions={},width=800):Map
   if(options.pointRenderer!==undefined&&!['svg','canvas','webgl','auto'].includes(options.pointRenderer))return {status:'invalid',diagnostic:{code:'INVALID_RENDERER',message:'Expected svg, canvas, webgl or auto.',path:'options.pointRenderer'}};
   if(options.onPointRendererFallback!==undefined&&typeof options.onPointRendererFallback!=='function')return {status:'invalid',diagnostic:{code:'INVALID_RENDERER_CALLBACK',message:'Expected a renderer fallback callback.',path:'options.onPointRendererFallback'}};
   if(options.canvasThreshold!==undefined&&(!Number.isInteger(options.canvasThreshold)||options.canvasThreshold<1))return {status:'invalid',diagnostic:{code:'INVALID_RENDERER_THRESHOLD',message:'Threshold must be a positive integer.',path:'options.canvasThreshold'}};
+  return appearance;
+}
+export function planWebMap(data:PreparedMap,options:MapOptions={},width=800):MapResult<MapFrame>{
+  const appearance=validateWebMapOptions(options);if(appearance.status==='invalid')return appearance;
+  const measurements=getPlanningMapData(options.data);if(measurements.status==='invalid')return measurements;
   const result=planMap(data,{viewBounds:options.viewBounds,insets:options.insets?.map(view=>({...view,background:view.background??appearance.value.surface,borderColor:view.borderColor??appearance.value.borderColor})),padding:appearance.value.spacing,regionVisibility:options.regionVisibility,width:options.width??width,height:options.height??460,projection:options.projection??(data.coordinateSpace==='planar'?'planar':'equalEarth'),...(options.hiddenLayers?{hiddenLayers:options.hiddenLayers}:{}),...(options.zoomLimits?{zoomLimits:options.zoomLimits}:{}),...(options.camera?{camera:options.camera}:{}),...(measurements.value?{data:measurements.value}:{}),...(options.markers?{markers:options.markers}:{}),...(options.rasterLayers?{rasterLayers:options.rasterLayers}:{}),...(options.tileLayers?{tileLayers:options.tileLayers}:{}),...(options.areaLayers?{areaLayers:options.areaLayers}:{}),...(options.pointLayers?{pointLayers:options.pointLayers}:{}),...(options.routeLayers?{routeLayers:options.routeLayers}:{}),...(options.colors?{colors:options.colors}:{}),colorScale:mapColorScale(options)});
-  if(result.status==='invalid')return result;bindMapAppearance(result.value,appearance.value);const patterns=planMapPatterns(result.value,options.patterns);if(patterns.status==='invalid')return patterns;const bubbles=getBubbleLegends(result.value,options);if(bubbles.status==='invalid')return bubbles;const annotations=getMapAnnotations(result.value,options);if(annotations.status==='invalid')return annotations;const colorLegends=getColorLegends(result.value,options);if(colorLegends.status==='invalid')return colorLegends;for(const view of [{id:'main',frame:result.value},...result.value.insets.map(inset=>({id:inset.id,frame:inset.frame}))]){const labels=getMapLabels(view.frame,options,view.id);if(labels.status==='invalid')return labels;}return result;
+  if(result.status==='invalid')return result;bindMapAppearance(result.value,appearance.value);const patterns=planMapPatterns(result.value,options.patterns);if(patterns.status==='invalid')return patterns;const bubbles=getBubbleLegends(result.value,options);if(bubbles.status==='invalid')return bubbles;const annotations=getMapAnnotations(result.value,options);if(annotations.status==='invalid')return annotations;const colorLegends=getColorLegends(result.value,options);if(colorLegends.status==='invalid')return colorLegends;const labels=planMapLabels(result.value,options);if(labels.status==='invalid')return labels;return result;
 }
 const e=escapeXml;
 function patternFill(frame:MapFrame|undefined,options:MapOptions,item:MapPatternContext,namespace:string,color:string):string{
@@ -47,8 +51,12 @@ export function serializeRegion(f:MapRegion,options:MapOptions,selectedId?:strin
   return (f.path?`<path data-feature="${e(f.id)}" d="${f.path}" ${boundary!==undefined?'data-region-fill="" ':''}${attributes('area',boundary!==undefined?'fill':undefined)} fill-rule="evenodd" vector-effect="non-scaling-stroke"><title>${e(f.name)} · ${e(value)}</title></path>`:'')+(boundary?`<path data-feature="${e(f.id)}" data-region-boundary="" d="${boundary}" ${attributes('area','boundary')} pointer-events="none" aria-hidden="true" vector-effect="non-scaling-stroke"/>`:'')+(f.linePath?`<path data-feature="${e(f.id)}" d="${f.linePath}" ${attributes('line')} vector-effect="non-scaling-stroke"><title>${e(f.name)}</title></path>`:'')+f.points.map(p=>`<circle data-feature="${e(f.id)}" cx="${p.x}" cy="${p.y}" r="3" ${attributes('point')}><title>${e(f.name)}</title></circle>`).join('');
 }
 export function serializeLabels(frame:MapFrame,options:MapOptions,viewId='main'):string{
-  const result=getMapLabels(frame,options,viewId);if(result.status==='invalid')return '';
-  return result.value.labels.map(label=>`<text data-map-label="${e(label.id)}" x="${label.x}" y="${label.y}" text-anchor="middle" dominant-baseline="middle" fill="${e(label.color)}" stroke="${e(label.haloColor)}" stroke-width="${label.haloWidth}" paint-order="stroke" font-family="${e(label.fontFamily)}" font-size="${label.fontSize}" pointer-events="none">${label.lines.map((line,i)=>`<tspan x="${label.x}" y="${label.y+(i-(label.lines.length-1)/2)*label.lineHeight}">${e(line)}</tspan>`).join('')}</text>`).join('');
+  const result=getMapLabels(frame,undefined,viewId);if(result.status==='invalid')throw Error(result.diagnostic.code+': '+result.diagnostic.message);
+  return result.value.labels.map(label=>{
+    const connector=label.connectorLine&&label.connectorStyle?`<path data-map-label-connector="${e(label.id)}" d="M${label.connectorLine.map(p=>p.x+','+p.y).join('L')}" fill="none" stroke="${label.connectorStyle.stroke}" stroke-width="${label.connectorStyle.strokeWidth}"${label.connectorStyle.dash.length?` stroke-dasharray="${label.connectorStyle.dash.join(' ')}"`:''} pointer-events="none" aria-hidden="true"/>`:'';
+    const lines=label.renderedLines?label.renderedLines.flatMap(line=>line.runs.map(run=>`<tspan x="${run.x}" y="${run.y}" text-anchor="start" font-size="${run.fontSize}"${run.fontFamily?` font-family="${e(run.fontFamily)}"`:''}${run.fontWeight?` font-weight="${run.fontWeight}"`:''}${run.fontStyle?` font-style="${run.fontStyle}"`:''}${run.color?` fill="${run.color}"`:''}>${e(run.text)}</tspan>`)).join(''):label.lines.map((line,i)=>`<tspan x="${label.x}" y="${label.y+(i-(label.lines.length-1)/2)*label.lineHeight}">${e(line)}</tspan>`).join('');
+    return connector+`<text data-map-label="${e(label.id)}" x="${label.x}" y="${label.y}" text-anchor="middle" dominant-baseline="middle" fill="${e(label.color)}" stroke="${e(label.haloColor)}" stroke-width="${label.haloWidth}" paint-order="stroke" font-family="${e(label.fontFamily)}" font-size="${label.fontSize}"${label.fontWeight?` font-weight="${label.fontWeight}"`:''}${label.fontStyle?` font-style="${label.fontStyle}"`:''}${label.rotation?` transform="rotate(${label.rotation} ${label.x} ${label.y})"`:''} pointer-events="none">${lines}</text>`;
+  }).join('');
 }
 export function serializePoint(p:PlannedPoint,options:MapOptions={},namespace='nm-standalone',viewId='main',frame?:MapFrame,kind:'point'|'bubble'='point'):string{
   if(!p.radius)return '';const appearance=frame?getFrameMapAppearance(frame,options):(()=>{const result=resolveMapAppearance(options);if(result.status==='invalid')throw Error(result.diagnostic.message);return result.value;})();const fill=patternFill(frame,options,{kind:p.count>1?'cluster':kind,id:p.id,name:p.name,value:p.value,layerId:p.layerId,viewId},namespace,p.color);

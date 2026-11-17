@@ -10,19 +10,28 @@ export type MapItemContext=Readonly<{id:string;name:string;value:number|null;vie
 export interface MapLabelRule {
   readonly enabled?:boolean;readonly fontSize?:number;readonly lineHeight?:number;
   readonly color?:string;readonly haloColor?:string;readonly haloWidth?:number;readonly fontFamily?:string;
+  readonly fontWeight?:'normal'|'bold';readonly fontStyle?:'normal'|'italic';
+  readonly rotation?:number;readonly align?:import('@neural-maps/core').LabelAlign;readonly verticalAlign?:import('@neural-maps/core').LabelVerticalAlign;
+  readonly connector?:false|MapLabelConnector;
   readonly positions?:readonly LabelPosition[];readonly offset?:XY;readonly distance?:number;
   readonly priority?:number|((context:MapItemContext)=>number);
   /** Plain text, including newlines. Null/false hides the label. */
-  readonly formatter?:(context:MapItemContext)=>string|null|false;
+  readonly formatter?:(context:MapItemContext)=>string|import('@neural-maps/core').LabelRichText|null|false;
 }
+export interface MapLabelConnector {readonly gap?:number;readonly minLength?:number;readonly stroke?:string;readonly strokeWidth?:number;readonly dash?:readonly number[];}
+export type MapLabelOverride=Omit<MapLabelRule,'formatter'|'priority'>&Readonly<{text?:string|import('@neural-maps/core').LabelRichText;priority?:number}>;
+export type MapLabelContext=MapItemContext&Readonly<{anchor:XY;rootAnchor:XY;sourceViewId:string}>;
 export interface MapLabelOptions extends MapLabelRule {
+  /** View pixels preserve existing behavior. Root pixels keep sizes stable in small insets. */
+  readonly units?:'view'|'root';readonly resolve?:(context:MapLabelContext)=>MapLabelOverride|false|undefined;
   readonly kinds?:Readonly<Partial<Record<MapItemKind,MapLabelRule|boolean>>>;
   readonly layers?:Readonly<Record<string,MapLabelRule|boolean>>;
   readonly maxCandidates?:number;readonly maxLabels?:number;readonly padding?:number;
   readonly allowOverlap?:boolean;readonly allowOutside?:boolean;
-  readonly measureText?:(text:string,fontSize:number)=>number;
+  readonly maxVisits?:number;readonly maxComparisons?:number;readonly maxTextCharacters?:number;readonly maxTextRuns?:number;
+  readonly measureText?:(text:string,fontSize:number,font?:Readonly<import('@neural-maps/core').LabelFont>)=>number;
 }
-export interface MapLabel extends PlacedLabel {readonly context:MapItemContext;readonly color:string;readonly haloColor:string;readonly haloWidth:number;readonly fontFamily:string;}
+export interface MapLabel extends PlacedLabel {readonly context:MapItemContext;readonly color:string;readonly haloColor:string;readonly haloWidth:number;readonly fontFamily:string;readonly fontWeight?:'normal'|'bold';readonly fontStyle?:'normal'|'italic';readonly connectorStyle?:Readonly<{stroke:string;strokeWidth:number;dash:readonly number[]}>;readonly rootAnchor?:XY;readonly sourceViewId?:string;}
 export interface MapLabelScene {readonly labels:readonly MapLabel[];readonly candidateCount:number;readonly rejectedCount:number;readonly limitReached:boolean;readonly candidateLimitReached:boolean;}
 export interface TooltipContent {readonly title?:string;readonly lines:readonly string[];}
 export interface MapTooltipOptions {

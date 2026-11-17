@@ -184,3 +184,7 @@ Point/bubble/route layers can map `colorValue` through their own `colorScale`, i
 `interaction` configures tracking, tooltip, hover, native selection and cursor per instance, group or layer. It gates user activation in the optional selection, accessibility and point-editing owners while preserving explicit programmatic APIs and map pan/pinch. See [interaction policy](docs/INTERACTION.md).
 
 `getMapTopologyReport` exposes the prepared source's bounded validation evidence. Polar source coast strokes use optional lazy Core boundary paths rather than stroking virtual seam/horizon cuts. Live styling, selection, insets, image/SVG export and Angular fallback share that distinction. The diagnostic report is separate from the original geographic data and does not certify every spherical/quantized case.
+
+Advanced `labels` add rotation/alignment, source-anchored connectors, safe structured text and per-entity `resolve` overrides. The accepted scene drives live SVG, exports and Angular; serializers do not call formatters again. Update, camera and inset-camera planning validate labels before committing. Failed callbacks or stale reentrant plans preserve the latest accepted state. See [label layout and limits](docs/LABELS.md).
+
+Geographic contexts expose `context.feature.properties` from their actual candidate frame. `getPreparedMapFeature(data, id)` provides indexed lookup outside a formatter. These are original source properties, distinct from applied measurements such as `context.value`; they are immutable references, not another copy of a coastline.
