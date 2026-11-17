@@ -74,7 +74,22 @@ export function serializePoints(frame:MapFrame,includeLayers=true,options:MapOpt
  return output.finish();
 }
 export function serializeRoutes(frame:MapFrame,options:MapOptions={},namespace='nm-standalone',viewId='main',only?:number):string{
- const output=new SvgBuilder();for(const layer of only===undefined?frame.routeLayers:[frame.routeLayers[only]!]){output.append('<g data-map-slot-kind="route" data-map-slot-layer="'+e(layer.id)+'">'+mapSlotExportMarker(viewId,{kind:'route',layerId:layer.id},'before'));for(const r of layer.routes){if(r.width<=0)continue;const fill=patternFill(frame,options,{kind:'route',id:r.id,name:r.name,value:r.value,layerId:r.layerId,viewId},namespace,r.color);output.append(`<g data-route="${e(r.id)}" data-layer="${e(r.layerId)}" role="button" tabindex="0" aria-label="${e(r.name)}"><path d="${r.path}" fill="none" stroke="${fill}" stroke-width="${r.width}" opacity="${r.opacity}" stroke-linecap="round" stroke-linejoin="round"/>${r.arrowPath?`<path d="${r.arrowPath}" fill="${fill}" opacity="${r.opacity}"/>`:''}<title>${e(r.name)}${r.value===null?'':' · '+e(r.value)}</title></g>` );}output.append(mapSlotExportMarker(viewId,{kind:'route',layerId:layer.id})+'</g>');}return output.finish();
+ const output=new SvgBuilder();
+ for(const layer of only===undefined?frame.routeLayers:[frame.routeLayers[only]!]){
+  output.append('<g data-map-slot-kind="route" data-map-slot-layer="'+e(layer.id)+'">'+mapSlotExportMarker(viewId,{kind:'route',layerId:layer.id},'before'));
+  for(const route of layer.routes){
+   if(route.width<=0||route.opacity<=0)continue;
+   const fill=patternFill(frame,options,{kind:'route',id:route.id,name:route.name,value:route.value,layerId:route.layerId,viewId},namespace,route.color);
+   output.append(`<g data-route="${e(route.id)}" data-layer="${e(route.layerId)}" role="button" tabindex="0" aria-label="${e(route.name)}"><path d="${route.path}" fill="none" stroke="${fill}" stroke-width="${route.width}" opacity="${route.opacity}" stroke-linecap="${route.lineCap}" stroke-linejoin="${route.lineJoin}" stroke-miterlimit="${route.miterLimit}"${route.dash.length?` stroke-dasharray="${route.dash.join(' ')}"`:''}${route.dashOffset?` stroke-dashoffset="${route.dashOffset}"`:''}/>`);
+   for(const [part,marker]of [['start',route.startMarker],['end',route.endMarker]] as const){
+    if(!marker?.bounds)continue;
+    output.append(`<path data-route-marker="${part}" d="${marker.path}" fill="${marker.inheritFill?fill:e(marker.fill)}" stroke="${e(marker.stroke)}" stroke-width="${marker.strokeWidth}" opacity="${route.opacity*marker.opacity}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" pointer-events="none"/>`);
+   }
+   output.append(`<title>${e(route.name)}${route.value===null?'':' · '+e(route.value)}</title></g>`);
+  }
+  output.append(mapSlotExportMarker(viewId,{kind:'route',layerId:layer.id})+'</g>');
+ }
+ return output.finish();
 }
 export function serializeAreas(frame:MapFrame,options:MapOptions,selectedArea:MapOptions['selectedArea']=options.selectedArea,namespace='nm-standalone',viewId='main',only?:number):string{
   const appearance=getFrameMapAppearance(frame,options);
