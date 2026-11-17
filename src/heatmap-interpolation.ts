@@ -4,6 +4,7 @@ import {escapeXml} from './xml.js';
 
 export interface HeatmapImageOptions {
   readonly viewId?:string;readonly method?:'bilinear'|'nearest';readonly colorScale?:ColorScale;
+  readonly sourceIds?:readonly string[];
   /** Output pixels per logical view pixel. No silent downsampling. */
   readonly resolution?:number;readonly maxPixels?:number;readonly maxBufferBytes?:number;readonly includeValues?:boolean;
   /** Estimated output pixels plus scanline field-edge visits; checked before allocating the output. */
@@ -43,11 +44,11 @@ export async function renderHeatmapImage(frame:MapFrame,grid:PreparedHeatmapGrid
   const viewId=options.viewId??'main',view=getMapView(frame,viewId);if(!view)return fail('UNKNOWN_INSET','Heatmap image view does not exist.');if(view.coordinateSpace==='planar')return fail('GEOGRAPHIC_HEATMAP_REQUIRED','Longitude/latitude heatmaps require a geographic view.');
   const resolution=options.resolution??1,maxPixels=options.maxPixels??1048576,maxBytes=options.maxBufferBytes??32*1024*1024,maxWork=options.maxWork??16777216,chunk=options.chunkRows??16;
   if(!Number.isFinite(resolution)||resolution<.125||resolution>4||!Number.isInteger(maxPixels)||maxPixels<1||maxPixels>4194304||!Number.isInteger(maxBytes)||maxBytes<4||maxBytes>128*1024*1024||!Number.isInteger(maxWork)||maxWork<1||maxWork>134217728||!Number.isInteger(chunk)||chunk<1||chunk>256||options.includeValues!==undefined&&typeof options.includeValues!=='boolean'||options.yieldControl!==undefined&&typeof options.yieldControl!=='function'||options.onProgress!==undefined&&typeof options.onProgress!=='function'||options.signal!==undefined&&typeof options.signal.aborted!=='boolean')return fail('INVALID_HEATMAP_IMAGE_OPTIONS','Expected bounded resolution, pixel/byte/work/chunk budgets, callbacks and cancellation signal.');
-  const width=Math.max(1,Math.ceil(view.width*resolution)),height=Math.max(1,Math.ceil(view.height*resolution)),count=width*height,bufferBytes=count*(options.includeValues?12:4);
+  const width=Math.max(1,Math.ceil(view.width*resolution)),height=Math.max(1,Math.ceil(view.height*resolution)),count=width*height,bufferBytes=count*(options.includeValues?12:4)+(options.sourceIds&&options.sourceIds.length<grid.cells.length?grid.cells.length:0);
   if(width>8192||height>8192||!Number.isSafeInteger(count)||count>maxPixels||bufferBytes>maxBytes)return fail('HEATMAP_IMAGE_BUDGET','Requested heatmap image exceeds its pixel or typed-buffer budget.');
   if(options.signal?.aborted)return fail('HEATMAP_RENDER_CANCELLED','Heatmap rendering was cancelled.');
-  const insetIndex=frame.insets.findIndex(inset=>inset.id===viewId),selected=insetIndex>=0?frame.insets[insetIndex]:undefined,insets=frame.insets.slice(Math.max(0,insetIndex)),edgeVisits=insets.reduce((sum,inset)=>sum+(inset.shape==='polygon'?inset.field.length:1),0)*(height+1);if(edgeVisits+count>maxWork)return fail('HEATMAP_WORK_BUDGET','Output pixels and scanline field-edge visits exceed the configured work budget.');
-  const sampler=createHeatmapSampler(grid,{method:options.method});if(sampler.status==='invalid')return sampler;const palette=createHeatmapColorSampler(grid,options.colorScale);if(palette.status==='invalid')return palette;
+  const insetIndex=frame.insets.findIndex(inset=>inset.id===viewId),selected=insetIndex>=0?frame.insets[insetIndex]:undefined,insets=frame.insets.slice(Math.max(0,insetIndex)),edgeVisits=insets.reduce((sum,inset)=>sum+(inset.shape==='polygon'?inset.field.length:1),0)*(height+1);if(edgeVisits+count+(options.sourceIds?grid.cells.length+options.sourceIds.length:0)>maxWork)return fail('HEATMAP_WORK_BUDGET','Output pixels, source ownership and scanline field-edge visits exceed the configured work budget.');
+  const sampler=createHeatmapSampler(grid,{method:options.method,sourceIds:options.sourceIds});if(sampler.status==='invalid')return sampler;const palette=createHeatmapColorSampler(grid,options.colorScale);if(palette.status==='invalid')return palette;
   const yieldControl=options.yieldControl??(()=>new Promise<void>(resolve=>setTimeout(resolve,0)));
   try{
     const fields:Field[]=[];for(const inset of insets){const prepared=await field(inset,options.signal,yieldControl);if(!prepared||options.signal?.aborted)return fail('HEATMAP_RENDER_CANCELLED','Heatmap rendering was cancelled.');fields.push(prepared);}const placement:Bounds=Object.freeze(selected?{...selected.bounds}:{left:0,top:0,right:frame.width,bottom:frame.height}),selectedField=selected?fields[0]:undefined,occluders=selected?fields.slice(1):fields;
@@ -68,12 +69,12 @@ export async function renderHeatmapImage(frame:MapFrame,grid:PreparedHeatmapGrid
 }
 
 /** Derived-value inspection is separate from original-cell hitTestArea picking. Pixels are root-map coordinates. */
-export function sampleHeatmapPixel(frame:MapFrame,grid:PreparedHeatmapGrid,x:number,y:number,options:Readonly<{viewId?:string;method?:'bilinear'|'nearest'}>={}):MapResult<HeatmapSample|undefined>{
+export function sampleHeatmapPixel(frame:MapFrame,grid:PreparedHeatmapGrid,x:number,y:number,options:Readonly<{viewId?:string;method?:'bilinear'|'nearest';sourceIds?:readonly string[]}>={}):MapResult<HeatmapSample|undefined>{
   const owned=resolveMapAnchor(frame,{type:'pixel',x:0,y:0});if(owned.status==='invalid')return owned;
   if(!options||typeof options!=='object'||Array.isArray(options))return fail('INVALID_HEATMAP_IMAGE_OPTIONS','Expected heatmap sampling options.');
   if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||y<0||x>frame.width||y>frame.height)return {status:'ok',value:undefined};
   const selected=mapInsetAt(frame,x,y),viewId=options.viewId??selected?.id??'main',view=getMapView(frame,viewId);if(!view)return fail('UNKNOWN_INSET','Heatmap sample view does not exist.');if(view.coordinateSpace==='planar')return fail('GEOGRAPHIC_HEATMAP_REQUIRED','Longitude/latitude heatmaps require a geographic view.');
-  if((selected?.id??'main')!==viewId)return {status:'ok',value:undefined};const sampler=createHeatmapSampler(grid,{method:options.method});if(sampler.status==='invalid')return sampler;
+  if((selected?.id??'main')!==viewId)return {status:'ok',value:undefined};const sampler=createHeatmapSampler(grid,{method:options.method,sourceIds:options.sourceIds});if(sampler.status==='invalid')return sampler;
   try{const coordinate=pixelToLonLat(frame,x,y,viewId);return {status:'ok',value:coordinate&&view.projectionModel.visible(coordinate)?sampler.value.sample(coordinate):undefined};}catch(error){return fail('HEATMAP_SAMPLE_FAILED',error instanceof Error?error.message:'Heatmap pixel sampling failed.');}
 }
 
