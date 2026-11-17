@@ -23,6 +23,7 @@ import {validateLayerLabels,mapLayerLabel} from './layer-labels.js';
 import {serializeAnnotations} from './annotation-svg.js';
 import {isLegacyMapStack} from './layer-compositor.js';
 import {SvgBuilder,checkVectorPoints,MapRenderError} from './svg-budget.js';
+import {serializeFlowBody} from './flow-body-svg.js';
 import {serializePointImageDefinitions,pointImageExportReady} from './point-image-svg.js';
 import {imageDiagnostic} from './point-image-source.js';
 export function validateWebMapOptions(options:MapOptions):ReturnType<typeof resolveMapAppearance>{
@@ -80,12 +81,15 @@ export function serializePoints(frame:MapFrame,includeLayers=true,options:MapOpt
 }
 export function serializeRoutes(frame:MapFrame,options:MapOptions={},namespace='nm-standalone',viewId='main',only?:number):string{
  const output=new SvgBuilder();
- for(const layer of only===undefined?frame.routeLayers:[frame.routeLayers[only]!]){
+ for(const layerIndex of only===undefined?frame.routeLayers.map((_,index)=>index):[only]){
+  const layer=frame.routeLayers[layerIndex]!;
   output.append('<g data-map-slot-kind="route" data-map-slot-layer="'+e(layer.id)+'">'+mapSlotExportMarker(viewId,{kind:'route',layerId:layer.id},'before'));
-  for(const route of layer.routes){
-   if(route.width<=0||route.opacity<=0)continue;
+  for(const [routeIndex,route]of layer.routes.entries()){
+   if(route.width<=0||route.opacity<=0||route.body&&!route.body.bounds&&!route.startMarker?.bounds&&!route.endMarker?.bounds)continue;
    const fill=patternFill(frame,options,{kind:'route',id:route.id,name:route.name,value:route.value,layerId:route.layerId,viewId},namespace,route.color);
-   output.append(`<g data-route="${e(route.id)}" data-layer="${e(route.layerId)}" role="button" tabindex="0" aria-label="${e(route.name)}"><path d="${route.path}" fill="none" stroke="${fill}" stroke-width="${route.width}" opacity="${route.opacity}" stroke-linecap="${route.lineCap}" stroke-linejoin="${route.lineJoin}" stroke-miterlimit="${route.miterLimit}"${route.dash.length?` stroke-dasharray="${route.dash.join(' ')}"`:''}${route.dashOffset?` stroke-dashoffset="${route.dashOffset}"`:''}/>`);
+   output.append(`<g data-route="${e(route.id)}" data-layer="${e(route.layerId)}" role="button" tabindex="0" aria-label="${e(route.name)}">`);
+   if(route.body)output.append(serializeFlowBody(route.body,route,fill,namespace+'-ribbon-'+layerIndex+'-'+routeIndex));
+   else output.append(`<path d="${route.path}" fill="none" stroke="${fill}" stroke-width="${route.width}" opacity="${route.opacity}" stroke-linecap="${route.lineCap}" stroke-linejoin="${route.lineJoin}" stroke-miterlimit="${route.miterLimit}"${route.dash.length?` stroke-dasharray="${route.dash.join(' ')}"`:''}${route.dashOffset?` stroke-dashoffset="${route.dashOffset}"`:''}/>`);
    for(const [part,marker]of [['start',route.startMarker],['end',route.endMarker]] as const){
     if(!marker?.bounds)continue;
     output.append(`<path data-route-marker="${part}" d="${marker.path}" fill="${marker.inheritFill?fill:e(marker.fill)}" stroke="${e(marker.stroke)}" stroke-width="${marker.strokeWidth}" opacity="${route.opacity*marker.opacity}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" pointer-events="none"/>`);
