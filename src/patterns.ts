@@ -1,4 +1,4 @@
-import {visitPointLayer} from '@neural-maps/core';
+import {visitPointLayer,isPreparedPointImage} from '@neural-maps/core';
 import type {MapFrame,MapResult} from '@neural-maps/core';
 import type {MapItemKind} from './types.js';
 import {escapeXml as escape} from './xml.js';
@@ -153,7 +153,7 @@ export function planMapPatterns(frame:MapFrame,options:MapPatternOptions|Prepare
       for(const layer of view.frame.tileLayers)for(const point of layer.points)capture({kind:'tile',layerId:layer.id,id:point.id,name:point.name,value:point.value,viewId:view.id});
       for(const layer of view.frame.routeLayers)for(const route of layer.routes)if(route.width>0)capture({kind:'route',layerId:layer.id,id:route.id,name:route.name,value:route.value,viewId:view.id});
       for(const marker of view.frame.markers)capture({kind:'marker',id:marker.id,name:marker.name,value:marker.value??null,viewId:view.id});
-      for(const layer of view.frame.pointLayers)visitPointLayer(layer,(_x,_y,radius,_color,_opacity,_stroke,_width,members,_symbol,_rotation,id,name,value)=>{if(radius>0)capture({kind:members>1?'cluster':layer.type,layerId:layer.id,id:id!,name,value:value??null,viewId:view.id});});
+      for(const layer of view.frame.pointLayers)visitPointLayer(layer,(_x,_y,radius,_color,_opacity,_stroke,_width,members,_symbol,_rotation,id,name,value)=>{if(radius>0&&!isPreparedPointImage(_symbol))capture({kind:members>1?'cluster':layer.type,layerId:layer.id,id:id!,name,value:value??null,viewId:view.id});});
     }
     pending.push([view.frame,{registry,bindings}]);
   }

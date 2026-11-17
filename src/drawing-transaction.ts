@@ -1,0 +1,30 @@
+import type {MapFrame,MapResult} from '@neural-maps/core';
+import type {MapOptions} from './types.js';
+import type {pointSurface,PointSurfaceCandidate} from './point-surface.js';
+import type {insetRenderer} from './insets.js';
+import type {PointGpuPool} from './point-gpu-pool.js';
+import {planMapSurfaces,sameSourceVisibility} from './layer-compositor.js';
+import type {MapSurfacePlan} from './layer-compositor.js';
+import {MapRenderError} from './svg-budget.js';
+import {serializePointImageDefinitions} from './point-image-svg.js';
+import {imageDiagnostic} from './point-image-source.js';
+import {getFrameMapAppearance} from './appearance.js';
+import {getFrameMapPatterns} from './patterns.js';
+import {serializeMapSvg,serializePoints,serializeAreas,serializeRoutes,serializeTiles,serializeLabels} from './svg.js';
+export interface DrawingMarkup {readonly images:string|undefined;readonly full:string|undefined;readonly points:string|undefined;readonly areas:string|undefined;readonly tiles:string|undefined;readonly routes:string|undefined;readonly labels:string|undefined;}
+export interface DrawingCandidate {readonly frame:MapFrame;readonly plan:MapSurfacePlan;readonly markup:DrawingMarkup;commit():void;discard():void;}
+interface Context {readonly points:ReturnType<typeof pointSurface>;readonly insets:ReturnType<typeof insetRenderer>;readonly pool:PointGpuPool;readonly namespace:string;readonly ratio:(frame:MapFrame)=>number;readonly previous:()=>Readonly<{frame:MapFrame|undefined;renderer:string}>;readonly revision:()=>number;readonly alive:()=>boolean;}
+/** No accepted frame, options, DOM node or visible bitmap is changed during preparation. */
+export function createDrawingPreparer(context:Context){return function prepare(next:MapFrame,settings:MapOptions,selected:string|null,selectedArea:MapOptions['selectedArea']):MapResult<DrawingCandidate>{
+ const imageRevision=settings.pointImages?.getState().revision??-1,imageChanged=context.points.imageResources!==settings.pointImages||context.points.imageRevision!==imageRevision,origin=context.revision(),allocated=planMapSurfaces(next,settings.pointRenderer,settings.canvasThreshold??2000,context.ratio(next));if(allocated.status==='invalid')return allocated;
+ const plan=allocated.value,main=plan.views[0]!,threshold=settings.canvasThreshold??2000,rootBytes=main.runs.some(run=>run.kind==='points')&&!context.points.canReuse(next,settings.pointRenderer,threshold,main.ratio,'main',undefined,settings.pointImages)?main.width*main.height*4:0,oldBytes=context.points.bitmapBytes+context.insets.bitmapBytes,newBytes=rootBytes+context.insets.candidateBitmapBytes(plan,settings),scratch=Math.max(settings.pointRenderer==='webgl'?context.pool.bitmapBytes:0,plan.gpuScratchBytes);
+ if(oldBytes+newBytes+scratch>134_217_728)return {status:'invalid',diagnostic:{code:'MAP_SURFACE_BUDGET',message:'Accepted pixels, offscreen candidates and GPU scratch exceed the 128 MiB surface budget.',path:'pointRenderer'}};
+ let root:PointSurfaceCandidate|undefined,children:ReturnType<ReturnType<typeof insetRenderer>['prepare']>|undefined;
+ try{
+  context.pool.configure(settings.pointRenderer==='webgl'?plan.pointOutputs:0);root=context.points.prepare(next,settings.pointRenderer,threshold,main.ratio,'main',false,undefined,settings.pointImages);children=context.insets.prepare(next,settings,selected,selectedArea,context.namespace,plan);
+  const previous=context.previous(),before=previous.frame,appearance=getFrameMapAppearance(next,settings),appearanceChanged=!before||getFrameMapAppearance(before)!==appearance,registry=getFrameMapPatterns(next),same=before===next,patternsChanged=!!before&&(getFrameMapPatterns(before)!==registry||!same&&!!registry.resolve),full=!before||before.layout!==next.layout||!sameSourceVisibility(before,next)?serializeMapSvg(next,{...settings,showLegend:false,colorLegend:false,bubbleLegend:false,annotationLayers:[]},selected,root.renderer==='svg',selectedArea,context.namespace,false):undefined;
+  const markup:DrawingMarkup=full===undefined?{full,images:imageChanged?(settings.pointImages?serializePointImageDefinitions(next,settings.pointImages,context.namespace,settings):''):undefined,points:imageChanged||!same||appearanceChanged||patternsChanged||previous.renderer!==root.renderer?serializePoints(next,root.renderer==='svg',settings,context.namespace+'-view-0','main',undefined,context.namespace):undefined,areas:appearanceChanged||patternsChanged||before!.areaLayers.length!==next.areaLayers.length||next.areaLayers.some((layer,index)=>layer!==before!.areaLayers[index])?serializeAreas(next,settings,selectedArea,context.namespace+'-view-0','main'):undefined,tiles:patternsChanged||before!.tileLayers.length!==next.tileLayers.length||next.tileLayers.some((layer,index)=>layer!==before!.tileLayers[index])?serializeTiles(next,settings,context.namespace+'-view-0','main'):undefined,routes:patternsChanged||before!.routeLayers!==next.routeLayers?serializeRoutes(next,settings,context.namespace+'-view-0','main'):undefined,labels:!same?serializeLabels(next,settings):undefined}:{full,images:undefined,points:undefined,areas:undefined,tiles:undefined,routes:undefined,labels:undefined};
+  if((settings.pointImages?.getState().revision??-1)!==imageRevision)throw new MapRenderError('POINT_IMAGE_STORE_CHANGED','Image resources changed during drawing preparation.','pointImages');if(!context.alive()||context.revision()!==origin)throw new MapRenderError('MAP_RENDER_STALE','The map changed while preparing its drawing resources.','render');const acceptedRoot=root,acceptedChildren=children;let done=false;
+  return {status:'ok',value:Object.freeze({frame:next,plan,markup,commit(){if(done)return;done=true;acceptedRoot.commit();acceptedChildren.commit();},discard(){if(done)return;done=true;acceptedRoot.discard();acceptedChildren.discard();}})};
+ }catch(error){root?.discard();children?.discard();return {status:'invalid',diagnostic:error instanceof MapRenderError?error.diagnostic:imageDiagnostic(error,'MAP_RENDER_FAILED')};}
+};}

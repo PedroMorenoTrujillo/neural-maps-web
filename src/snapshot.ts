@@ -3,7 +3,7 @@ import type {MapOptions} from './types.js';
 // unchanged. Caller-owned arrays/records, including shallow-frozen ones, are
 // copied on every explicit acceptance; mutable input is never cached by identity.
 const ownedContainers=new WeakSet<object>();
-const modelSchemas=new Set(['neural-map-data/1','neural-map-projection/1','neural-map-points/1','neural-map-routes/1','neural-map-areas/1','neural-map-tiles/1','neural-map-raster/1','neural-map-annotations/1','neural-map-patterns/1']);
+const modelSchemas=new Set(['neural-map-data/1','neural-map-projection/1','neural-map-points/1','neural-map-routes/1','neural-map-areas/1','neural-map-tiles/1','neural-map-raster/1','neural-map-annotations/1','neural-map-patterns/1','neural-map-symbol/1','neural-map-image-symbol/1','neural-map-point-images/1']);
 /** Snapshot plain configuration once, retaining functions and immutable prepared models.
  * Re-snapshotting an owned result or a shallow merge of its unchanged children
  * reuses those owned containers in O(1) per reference instead of copying source data.
