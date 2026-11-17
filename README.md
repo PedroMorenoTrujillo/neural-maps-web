@@ -158,3 +158,17 @@ Construction never requests data. Call `refresh()` once, or `start()` to load an
 `csv` uses Core `readMapCsv` options: `idColumn`, `valueColumn`, `mapKey`, `delimiter`, `header`, `decimalPoint`, and parser budgets. IDs remain text, empty measurement fields become null, and numeric zero remains zero. Dates, localized thousands separators, booleans and textual null tokens are not guessed. Only matches to existing source geography are applied. `createPublicSheetSource(options).value.load({data, signal?})` provides the lower-level `MapResult<CsvMapData>` with the original parsed table and `unmatchedKeys`, so applications can inspect unmapped rows without creating regions.
 
 Responses must declare UTF-8 CSV and provide a readable byte stream. Defaults enforce 8 MiB, 15 seconds and the Core CSV parsing budgets; hard maxima are 64 MiB and 120 seconds. Streaming byte/character limits, unsupported text controls, invalid CSV and non-CSV account pages produce diagnostics. Abort and timeout settle even if injected acquisition ignores its signal. Diagnostics omit URLs, response bodies and underlying fetch exception text. Tests use injected local responses; Google availability and device/browser CORS acceptance require validation with an explicitly supplied published sheet.
+
+## Accepted configuration and snapshots
+
+A controller accepts an immutable snapshot of plain options after successful validation. Caller arrays/records stay mutable, but changing them alone does not alter the accepted map. Apply changes explicitly with `updateOptions({data: rows})`, `updateOptions(rawOptions)` or `update(data, rawOptions)`. Reapplying the same mutable object reads its current contents; mutable caller objects are never cached by identity. Invalid updates retain the previous accepted state.
+
+`snapshotOptions` internally recognizes the frozen containers it created. A style update reuses unchanged accepted measurement arrays, marker coordinates and nested configuration; prepared geographic models and callback functions retain their identity. `captureState()` returns those owned options directly rather than cloning all measurements on each render or camera change. Inset camera descriptors are cached per immutable frame. Non-plain platform/resource objects remain opaque references, as before; function closure state remains controlled by the application.
+
+Local camera/selection values live in the snapshot's `camera`, `selectedId`, `selectedArea` and `insetCameras` fields. Their corresponding options remain undefined when uncontrolled, including during render callbacks and restoration. Camera callbacks still receive a mutable proposal; mutating that proposal cannot change the controller's accepted local camera. Source data, historical snapshots and drilldown parent state remain intact.
+
+Run `node tooling/benchmark-snapshots.mjs` after building for a 100,000-measurement copy/acceptance benchmark. It checks row-copy counts and records Node timings in ignored `artifacts/snapshot-benchmark.json`; it does not measure browser paint, FPS or mobile performance.
+
+## Themes, region styles and export composition
+
+Neural Maps owns light, dark and high-contrast skins, partial themes, source-region styles/states, font propagation, scoped CSS tokens and optional source credits. Source values/IDs remain unchanged. See [docs/APPEARANCE.md](docs/APPEARANCE.md) for the API, merge order, export-layer phases, root `setCamera` proposals and limits of external CSS overrides.

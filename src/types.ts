@@ -56,7 +56,7 @@ export interface MapColorLegendPanel {
 }
 export interface MapColorLegendScene {
   readonly panels:readonly MapColorLegendPanel[];readonly width:number;readonly height:number;readonly hiddenCount:number;
-  readonly fontSize:number;readonly textColor:string;readonly borderColor:string;
+  readonly fontSize:number;readonly fontFamily:string;readonly textColor:string;readonly borderColor:string;
 }
 export interface AnnotationStyle {readonly fill?:string;readonly stroke?:string;readonly strokeWidth?:number;readonly opacity?:number;readonly dash?:readonly number[];}
 interface AnnotationBase {readonly id:string;readonly name?:string;readonly offset?:XY;readonly interactive?:boolean;readonly style?:AnnotationStyle;}
@@ -81,6 +81,9 @@ export interface PlannedAnnotation {
 }
 export interface MapAnnotationScene {readonly items:readonly PlannedAnnotation[];readonly totalCount:number;readonly hiddenCount:number;readonly unresolved:readonly Readonly<{layerId:string;id:string;reason:'anchor-unavailable'|'mixed-views'}>[];}
 export interface MapOptions {
+  readonly theme?:import('./appearance.js').MapThemeName|import('./appearance.js').MapTheme;
+  readonly appearance?:import('./appearance.js').MapAppearanceOptions;
+  readonly regionVisibility?:import('@neural-maps/core').RegionVisibilityOptions;
   readonly patterns?:import('./patterns.js').MapPatternOptions|import('./patterns.js').PreparedMapPatterns|false;
   readonly navigation?:import('./navigation.js').MapNavigationOptions;
   readonly bubbleLegend?:import('./bubble-legends.js').MapBubbleLegendOptions|false;
@@ -89,6 +92,7 @@ export interface MapOptions {
   readonly annotationLayers?:readonly PreparedAnnotationLayer[];readonly onAnnotationSelect?:(annotation:PlannedAnnotation)=>void;
   readonly colorLegend?:MapColorLegendOptions|false;readonly onColorLegendPageChange?:(context:MapColorLegendContext,page:number)=>void;
   readonly labels?:MapLabelOptions;readonly tooltip?:MapTooltipOptions;
+  readonly onHover?:(context:MapItemContext|undefined)=>void;
   readonly viewBounds?:Bounds;
   readonly insets?:readonly MapInsetOptions[];readonly onInsetCameraChange?:(id:string,camera:MapCamera)=>void;
   readonly rasterLayers?:readonly PreparedRasterLayer[];readonly onRasterTileEvent?:(event:RasterTileEvent)=>void;
@@ -109,7 +113,7 @@ export interface MapOptions {
 }
 export interface MapController {
   /** Register trusted, self-contained SVG supplied by an optional integration owner. */
-  registerExportLayer(id:string,serialize:(frame:MapFrame,namespace:string)=>MapResult<string>):()=>void;
+  registerExportLayer(id:string,serialize:(frame:MapFrame,namespace:string)=>MapResult<string>,settings?:import('./export-markers.js').MapExportLayerSettings):()=>void;
   subscribe(listener:(event:import('./events.js').MapEvent)=>void,options?:import('./events.js').MapEventSubscription):()=>void;
   /** Owned Web root for optional interaction/composition modules. */
   getElement():HTMLElement;
@@ -120,7 +124,7 @@ export interface MapController {
   update(data:PreparedMap,options?:MapOptions):MapResult<MapFrame>;
   updateOptions(options:MapOptions):MapResult<MapFrame>;
   captureState():MapSnapshot;restoreState(snapshot:MapSnapshot):MapResult<MapFrame>;onDestroy(listener:()=>void):()=>void;isDestroyed():boolean;getData():PreparedMap;
-  getFrame():MapFrame;setLayerVisibility(id:string,visible:boolean):MapResult<MapFrame>;setView(center:Position,zoom?:number):MapResult<MapCamera>;fitBounds(bounds:Bounds,options?:FitBoundsOptions):MapResult<MapCamera>;activateTile(layerId:string,id:string):void;selectArea(layerId:string,id:string|null,viewId?:string):void;select(id:string|null,viewId?:string):void;focus(id:string,viewId?:string):void;zoomBy(factor:number,viewId?:string):void;resetView(viewId?:string):void;setInsetView(id:string,center:Position,zoom?:number):MapResult<MapCamera>;setInsetCamera(id:string,camera:MapCamera):MapResult<MapFrame>;
+  getFrame():MapFrame;setCamera(camera:MapCamera):MapResult<MapFrame>;setLayerVisibility(id:string,visible:boolean):MapResult<MapFrame>;setView(center:Position,zoom?:number):MapResult<MapCamera>;fitBounds(bounds:Bounds,options?:FitBoundsOptions):MapResult<MapCamera>;activateTile(layerId:string,id:string):void;selectArea(layerId:string,id:string|null,viewId?:string):void;select(id:string|null,viewId?:string):void;focus(id:string,viewId?:string):void;zoomBy(factor:number,viewId?:string):void;resetView(viewId?:string):void;setInsetView(id:string,center:Position,zoom?:number):MapResult<MapCamera>;setInsetCamera(id:string,camera:MapCamera):MapResult<MapFrame>;
   exportSvg():string;exportCsv():string;exportPointsCsv():string;exportAreasCsv():string;exportTilesCsv():string;exportRoutesCsv():string;exportPng():Promise<Blob>;destroy():void;
 }
 export interface PointEditProposal {

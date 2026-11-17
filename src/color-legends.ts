@@ -1,4 +1,5 @@
 import {describeColorScale,estimateLabelWidth,layoutLabels} from '@neural-maps/core';
+import {getFrameMapAppearance,mapCreditItems} from './appearance.js';
 import type {ColorScale,MapFrame,MapResult,LabelCandidate} from '@neural-maps/core';
 import type {MapOptions,MapColorLegendOptions,MapColorLegendRule,MapColorLegendContext,MapColorLegendPanel,MapColorLegendScene,ColorLegendText,ColorLegendRect,ColorLegendLine} from './types.js';
 const invalid=(message:string,path='options.colorLegend'):MapResult<never>=>({status:'invalid',diagnostic:{code:'INVALID_COLOR_LEGEND',message,path}});
@@ -29,13 +30,13 @@ const ruleKey=(rule:MapColorLegendRule|false|undefined)=>rule===false?false:rule
 function configurationKey(options:MapOptions):string|undefined{
   try{const config=options.colorLegend===false?undefined:options.colorLegend,scale=mapColorScale(options);return JSON.stringify([options.showLegend,options.colorLegend===false,functionKey(options.formatValue),config&&[config.orientation,config.position,config.width,config.length,config.fontSize,config.maxLegends,config.background,config.textColor,config.borderColor,ruleKey(config),ruleKey(config.regions),Object.entries(config.layers??{}).map(([id,rule])=>[id,ruleKey(rule)])],scale.type,scale.reversed,scale.missingColor,scale.domain,scale.colors,scale.stops?.map(stop=>[stop.offset,stop.color]),scale.classes?.map(entry=>[entry.from,entry.to,entry.name,entry.color])]);}catch{return;}
 }
-const empty=(fontSize=11,textColor='#334155',borderColor='#dbe2ed'):MapColorLegendScene=>Object.freeze({panels:Object.freeze([]),width:0,height:0,hiddenCount:0,fontSize,textColor,borderColor});
+const empty=(fontSize=11,textColor='#334155',borderColor='#dbe2ed',fontFamily='Inter,system-ui,sans-serif'):MapColorLegendScene=>Object.freeze({panels:Object.freeze([]),width:0,height:0,hiddenCount:0,fontSize,fontFamily,textColor,borderColor});
 /** One bounded legend model per visible scalar layer, with no geographic-vertex traversal. */
 export function getColorLegends(frame:MapFrame,options:MapOptions={}):MapResult<MapColorLegendScene>{
   const checked=validateColorLegend(options);if(checked.status==='invalid')return checked;
-  const key=configurationKey(options),entries=cache.get(frame)??[],prior=key===undefined?undefined:entries.find(entry=>entry.key===key);if(prior)return prior.result;
-  const config=options.colorLegend===false?undefined:options.colorLegend,enabled=options.colorLegend!==false&&(config?.enabled??options.showLegend??config!==undefined),fontSize=config?.fontSize??11,textColor=config?.textColor??'#334155',borderColor=config?.borderColor??'#dbe2ed';
-  if(!enabled)return {status:'ok',value:empty(fontSize,textColor,borderColor)};
+  const appearance=getFrameMapAppearance(frame,options),fontFamily=appearance.fontFamily,appearanceKey=JSON.stringify([appearance.surface,appearance.textColor,appearance.borderColor,fontFamily]),configKey=configurationKey(options),key=configKey===undefined?undefined:configKey+appearanceKey,entries=cache.get(frame)??[],prior=key===undefined?undefined:entries.find(entry=>entry.key===key);if(prior)return prior.result;
+  const config=options.colorLegend===false?undefined:options.colorLegend,enabled=options.colorLegend!==false&&(config?.enabled??options.showLegend??config!==undefined),fontSize=config?.fontSize??11,textColor=config?.textColor??appearance.textColor,borderColor=config?.borderColor??appearance.borderColor;
+  if(!enabled)return {status:'ok',value:empty(fontSize,textColor,borderColor,fontFamily)};
   const root:MapColorLegendOptions=config??{},width=Math.max(40,Math.min(root.width??220,frame.width-28)),padding=10,rowHeight=fontSize*1.4,orientation=root.orientation??'horizontal',panels:MapColorLegendPanel[]=[];let total=0,y=0;
   const sources:Array<{context:MapColorLegendContext;scale:ColorScale;domain:readonly [number,number]|undefined;present:boolean}>=[];
   sources.push({context:Object.freeze({kind:'map',layerId:undefined,name:'Valores'}),scale:mapColorScale(options),domain:frame.colorDomain,present:frame.baseFeatures.some(feature=>feature.availability!=='absent')});
@@ -76,16 +77,16 @@ export function getColorLegends(frame:MapFrame,options:MapOptions={}):MapResult<
       }
       if(rule.showMissing!==false){rects.push(Object.freeze({x:padding,y:cursor+2,width:10,height:10,fill:description.missingColor,stroke:undefined}));cursor=wrap(rule.missingLabel??'Sin datos',padding+17,cursor,width-2*padding-17)+2;}
     }catch(error){return invalid(error instanceof Error?error.message:'Legend formatter failed.');}
-    const height=Math.ceil(cursor+padding);rects.unshift(Object.freeze({x:0,y:0,width,height,fill:root.background??'#ffffff',stroke:borderColor}));
+    const height=Math.ceil(cursor+padding);rects.unshift(Object.freeze({x:0,y:0,width,height,fill:root.background??appearance.surface,stroke:borderColor}));
     panels.push(Object.freeze({id:JSON.stringify([source.context.kind,source.context.layerId??null]),context:source.context,title,width,height,y,description,texts:Object.freeze(texts),rects:Object.freeze(rects),lines:Object.freeze(lines),gradient,page,pageCount,classCount:description.classes.length}));y+=height+8;
   }
-  const result:MapResult<MapColorLegendScene>={status:'ok',value:Object.freeze({panels:Object.freeze(panels),width:panels.length?width:0,height:panels.length?y-8:0,hiddenCount:total-panels.length,fontSize,textColor,borderColor})};if(key!==undefined){entries.push({key,result});if(entries.length>4)entries.shift();cache.set(frame,entries);}return result;
+  const result:MapResult<MapColorLegendScene>={status:'ok',value:Object.freeze({panels:Object.freeze(panels),width:panels.length?width:0,height:panels.length?y-8:0,hiddenCount:total-panels.length,fontSize,fontFamily,textColor,borderColor})};if(key!==undefined){entries.push({key,result});if(entries.length>4)entries.shift();cache.set(frame,entries);}return result;
 }
 export function colorLegendPageOptions(options:MapOptions,panel:MapColorLegendPanel,page:number):MapColorLegendOptions{
   const base=options.colorLegend===false?{}:options.colorLegend??{};if(panel.context.kind==='map')return {...base,regions:{...(base.regions||{}),page}};
   const id=panel.context.layerId!;return {...base,layers:{...base.layers,[id]:{...(base.layers?.[id]||{}),page}}};
 }
 export function colorLegendViewport(frame:MapFrame,options:MapOptions,scene:MapColorLegendScene):Readonly<{x:number;y:number;width:number;height:number}>{
-  const config=options.colorLegend===false?undefined:options.colorLegend,position=config?.position??'top-right',bottom=(options.showControls===false?0:56)+(frame.rasterLayers.length?20:0),height=Math.min(scene.height+(scene.hiddenCount?24:0),Math.max(20,frame.height-28-bottom));
+  const config=options.colorLegend===false?undefined:options.colorLegend,position=config?.position??'top-right',bottom=(options.showControls===false?0:56)+(mapCreditItems(frame).length?getFrameMapAppearance(frame).credits.fontSize+10:0),height=Math.min(scene.height+(scene.hiddenCount?24:0),Math.max(20,frame.height-28-bottom));
   return Object.freeze({x:position.endsWith('right')?Math.max(0,frame.width-scene.width-14):14,y:position.startsWith('bottom')?Math.max(0,frame.height-height-14-bottom):14,width:scene.width,height});
 }

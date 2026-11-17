@@ -1,6 +1,7 @@
 import {describeBubbleScale,estimateLabelWidth,pointSymbolPath} from '@neural-maps/core';
 import type {BubbleScaleDescription,BubbleScaleDescriptionOptions,MapFrame,MapResult} from '@neural-maps/core';
 import type {MapOptions} from './types.js';
+import {getFrameMapAppearance,mapCreditItems} from './appearance.js';
 export interface MapBubbleLegendContext {readonly layerId:string;readonly name:string;readonly viewId:string;readonly viewName:string;}
 export interface MapBubbleLegendRule extends BubbleScaleDescriptionOptions {
   readonly enabled?:boolean;readonly title?:string;
@@ -22,7 +23,7 @@ export interface MapBubbleLegendPanel {
 }
 export interface MapBubbleLegendScene {
   readonly panels:readonly MapBubbleLegendPanel[];readonly width:number;readonly height:number;readonly hiddenCount:number;
-  readonly fontSize:number;readonly background:string;readonly textColor:string;readonly borderColor:string;
+  readonly fontSize:number;readonly fontFamily:string;readonly background:string;readonly textColor:string;readonly borderColor:string;
 }
 export type BubbleLegendMapOptions=MapOptions&Readonly<{bubbleLegend?:MapBubbleLegendOptions|false}>;
 const invalid=(message:string,path='options.bubbleLegend'):MapResult<never>=>({status:'invalid',diagnostic:{code:'INVALID_BUBBLE_LEGEND',message,path}});
@@ -43,12 +44,12 @@ export function validateBubbleLegend(options:BubbleLegendMapOptions):MapResult<t
   }
   return {status:'ok',value:true};
 }
-const empty=(fontSize:number,background:string,textColor:string,borderColor:string):MapBubbleLegendScene=>Object.freeze({panels:Object.freeze([]),width:0,height:0,hiddenCount:0,fontSize,background,textColor,borderColor});
+const empty=(fontSize:number,background:string,textColor:string,borderColor:string,fontFamily:string):MapBubbleLegendScene=>Object.freeze({panels:Object.freeze([]),width:0,height:0,hiddenCount:0,fontSize,fontFamily,background,textColor,borderColor});
 /** Reference glyphs preserve actual display radii, including insets and clustered sources. */
 export function getBubbleLegends(frame:MapFrame,options:BubbleLegendMapOptions={}):MapResult<MapBubbleLegendScene>{
   const checked=validateBubbleLegend(options);if(checked.status==='invalid')return checked;
-  const config=options.bubbleLegend===false?undefined:options.bubbleLegend,root=config??{},fontSize=root.fontSize??11,background=root.background??'#ffffff',textColor=root.textColor??'#334155',borderColor=root.borderColor??'#dbe2ed',enabled=options.bubbleLegend!==false&&(root.enabled??options.showLegend??config!==undefined);
-  if(!enabled)return {status:'ok',value:empty(fontSize,background,textColor,borderColor)};
+  const appearance=getFrameMapAppearance(frame,options),fontFamily=appearance.fontFamily,config=options.bubbleLegend===false?undefined:options.bubbleLegend,root=config??{},fontSize=root.fontSize??11,background=root.background??appearance.surface,textColor=root.textColor??appearance.textColor,borderColor=root.borderColor??appearance.borderColor,enabled=options.bubbleLegend!==false&&(root.enabled??options.showLegend??config!==undefined);
+  if(!enabled)return {status:'ok',value:empty(fontSize,background,textColor,borderColor,fontFamily)};
   const orientation=root.orientation??'vertical',lineHeight=fontSize*1.4,gap=12,panels:MapBubbleLegendPanel[]=[];let y=0,total=0,maxWidth=0;
   const views=[{id:'main',name:'Mapa principal',frame,scale:1},...frame.insets.map(inset=>({id:inset.id,name:inset.name,frame:inset.frame,scale:(inset.bounds.right-inset.bounds.left)/inset.frame.width}))];
   const sources=(options.pointLayers??[]).flatMap(layer=>layer.type!=='bubble'||!frame.layers.some(planned=>planned.id===layer.id&&planned.visible)?[]:views.flatMap(view=>{const planned=view.frame.pointLayers.find(planned=>planned.id===layer.id);return !planned||planned.totalCount===0&&(view.id!=='main'||layer.points.length>0)?[]:[{layer,view,planned}];}));
@@ -89,9 +90,9 @@ export function getBubbleLegends(frame:MapFrame,options:BubbleLegendMapOptions={
     }catch(error){return invalid(error instanceof Error?error.message:'Bubble legend formatter failed.');}
     const height=Math.ceil(cursor+padding);panels.push(Object.freeze({id:JSON.stringify([layer.id,view.id]),context,title,x:0,y,width,height,description,clustered,displayScale:view.scale,viewSourceCount:planned.totalCount,glyphs:Object.freeze(glyphs),texts:Object.freeze(texts)}));y+=height+8;maxWidth=Math.max(maxWidth,width);
   }
-  return {status:'ok',value:Object.freeze({panels:Object.freeze(panels),width:maxWidth,height:panels.length?y-8:0,hiddenCount:total-panels.length,fontSize,background,textColor,borderColor})};
+  return {status:'ok',value:Object.freeze({panels:Object.freeze(panels),width:maxWidth,height:panels.length?y-8:0,hiddenCount:total-panels.length,fontSize,fontFamily,background,textColor,borderColor})};
 }
 export function bubbleLegendViewport(frame:MapFrame,options:BubbleLegendMapOptions,scene:MapBubbleLegendScene):Readonly<{x:number;y:number;width:number;height:number}>{
-  const config=options.bubbleLegend===false?undefined:options.bubbleLegend,position=config?.position??'bottom-right',bottom=(options.showControls===false?0:56)+(frame.rasterLayers.length?20:0),height=Math.min(scene.height+(scene.hiddenCount?24:0),Math.max(20,frame.height-28-bottom));
+  const config=options.bubbleLegend===false?undefined:options.bubbleLegend,position=config?.position??'bottom-right',bottom=(options.showControls===false?0:56)+(mapCreditItems(frame).length?getFrameMapAppearance(frame).credits.fontSize+10:0),height=Math.min(scene.height+(scene.hiddenCount?24:0),Math.max(20,frame.height-28-bottom));
   return Object.freeze({x:position.endsWith('right')?Math.max(0,frame.width-scene.width-14):14,y:position.startsWith('bottom')?Math.max(0,frame.height-height-14-bottom):14,width:Math.min(scene.width,Math.max(1,frame.width-28)),height});
 }

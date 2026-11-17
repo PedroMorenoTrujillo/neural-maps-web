@@ -2,10 +2,12 @@ import {layoutLabels,getVisiblePointAt} from '@neural-maps/core';
 import type {LabelCandidate,MapFrame,MapResult,XY} from '@neural-maps/core';
 import type {MapItemContext,MapItemKind,MapLabel,MapLabelOptions,MapLabelRule,MapLabelScene,MapOptions} from './types.js';
 import {regionItem,pointItem,routeItem,tileItem,markerItem,routeAnchor} from './items.js';
+import {getFrameMapAppearance} from './appearance.js';
+import type {ResolvedMapAppearance} from './appearance.js';
 const kinds:readonly MapItemKind[]=['region','area','tile','point','bubble','cluster','route','marker'];
 const invalid=(message:string,path='options.labels'):MapResult<never>=>({status:'invalid',diagnostic:{code:'INVALID_LABEL_OPTIONS',message,path}});
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
-const cache=new WeakMap<MapFrame,{labels:MapOptions['labels'];show:boolean|undefined;viewId:string;result:MapResult<MapLabelScene>}[]>();
+const cache=new WeakMap<MapFrame,{labels:MapOptions['labels'];show:boolean|undefined;viewId:string;appearance:ResolvedMapAppearance;result:MapResult<MapLabelScene>}[]>();
 export function validateLabels(options:MapOptions):MapResult<true>{
   const config=options.labels;if(options.showLabels!==undefined&&typeof options.showLabels!=='boolean')return invalid('Expected a boolean.','options.showLabels');if(config===undefined)return {status:'ok',value:true};if(!config||typeof config!=='object')return invalid('Expected label options.');
   for(const [key,value] of Object.entries(config.kinds??{}))if(!kinds.includes(key as MapItemKind))return invalid('Unknown label kind: '+key);
@@ -22,7 +24,8 @@ export function validateLabels(options:MapOptions):MapResult<true>{
 }
 /** Plans one view at a time, with a bounded number of point objects and labels. */
 export function getMapLabels(frame:MapFrame,options:MapOptions={},viewId='main'):MapResult<MapLabelScene>{
-  const entries=cache.get(frame)??[],prior=entries.find(entry=>entry.labels===options.labels&&entry.show===options.showLabels&&entry.viewId===viewId);if(prior)return prior.result;
+  let appearance:ResolvedMapAppearance;try{appearance=getFrameMapAppearance(frame,options);}catch(error){return invalid(error instanceof Error?error.message:'Invalid map appearance.','options.appearance');}
+  const entries=cache.get(frame)??[],prior=entries.find(entry=>entry.labels===options.labels&&entry.show===options.showLabels&&entry.viewId===viewId&&entry.appearance===appearance);if(prior)return prior.result;
   const checked=validateLabels(options);if(checked.status==='invalid')return checked;
   const config=options.labels??{},enabled=config.enabled??(options.showLabels??options.labels!==undefined),rules=new Map<string,MapLabelRule|undefined>(),candidates:LabelCandidate[]=[],contexts:MapItemContext[]=[],styles:MapLabelRule[]=[],limit=config.maxCandidates??10000;let scanned=0,capped=false;
   function rule(kind:MapItemKind,layerId?:string):MapLabelRule|undefined {
@@ -45,6 +48,6 @@ export function getMapLabels(frame:MapFrame,options:MapOptions={},viewId='main')
     if(rule('marker'))for(const marker of frame.markers){if(capped)break;add(markerItem(marker,viewId),marker,1500,10);}
   }catch(error){return invalid(error instanceof Error?error.message:'Label formatter failed.');}
   const result=layoutLabels(candidates,{width:frame.width,height:frame.height,maxLabels:config.maxLabels,padding:config.padding,allowOverlap:config.allowOverlap,allowOutside:config.allowOutside,measureText:config.measureText});if(result.status==='invalid')return result;
-  const labels:readonly MapLabel[]=Object.freeze(result.value.labels.map(label=>{const style=styles[label.index]!;return Object.freeze({...label,context:contexts[label.index]!,color:style.color??'#1b365e',haloColor:style.haloColor??'#ffffff',haloWidth:style.haloWidth??2.8,fontFamily:style.fontFamily??'Inter,system-ui,sans-serif'});}));
-  const planned:MapResult<MapLabelScene>={status:'ok',value:Object.freeze({...result.value,labels,candidateLimitReached:capped})};entries.push({labels:options.labels,show:options.showLabels,viewId,result:planned});if(entries.length>4)entries.shift();cache.set(frame,entries);return planned;
+  const labels:readonly MapLabel[]=Object.freeze(result.value.labels.map(label=>{const style=styles[label.index]!;return Object.freeze({...label,context:contexts[label.index]!,color:style.color??appearance.textColor,haloColor:style.haloColor??appearance.surface,haloWidth:style.haloWidth??2.8,fontFamily:style.fontFamily??appearance.fontFamily});}));
+  const planned:MapResult<MapLabelScene>={status:'ok',value:Object.freeze({...result.value,labels,candidateLimitReached:capped})};entries.push({labels:options.labels,show:options.showLabels,viewId,appearance,result:planned});if(entries.length>4)entries.shift();cache.set(frame,entries);return planned;
 }

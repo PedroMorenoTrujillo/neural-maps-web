@@ -2,6 +2,7 @@ import {visitPointLayer,pointSymbolVertices} from '@neural-maps/core';
 import type {MapFrame,PointSymbol,XY} from '@neural-maps/core';
 import {createMapCanvasPatterns,getFrameMapPatterns,getFramePattern} from './patterns.js';
 import type {MapCanvasPatterns,PreparedMapPatterns} from './patterns.js';
+import {getFrameMapAppearance} from './appearance.js';
 const owners=new WeakMap<HTMLCanvasElement,{readonly registry:PreparedMapPatterns;readonly context:CanvasRenderingContext2D;readonly patterns:MapCanvasPatterns}>();
 /** Release both pattern tiles and the disposable point bitmap. */
 export function releasePointCanvas(canvas:HTMLCanvasElement):void{owners.get(canvas)?.patterns.destroy();owners.delete(canvas);canvas.width=0;canvas.height=0;}
@@ -17,7 +18,7 @@ export function paintPointCanvas(canvas:HTMLCanvasElement,frame:MapFrame,pixelRa
   const ratio=Math.min(3,requested,8192/Math.max(frame.width,frame.height),Math.sqrt(16_777_216/(frame.width*frame.height)));
   canvas.width=Math.max(1,Math.floor(frame.width*ratio));canvas.height=Math.max(1,Math.floor(frame.height*ratio));
   context.setTransform(canvas.width/frame.width,0,0,canvas.height/frame.height,0,0);context.clearRect(0,0,frame.width,frame.height);
-  const ctx=context;ctx.lineJoin='round';
+  const ctx=context,appearance=getFrameMapAppearance(frame);ctx.lineJoin='round';
   let lastSymbol:PointSymbol|undefined,lastRotation:number|undefined,vertices:readonly XY[]=[];
   try{
     for(const layer of frame.pointLayers)visitPointLayer(layer,(x,y,radius,color,opacity,stroke,strokeWidth,count,symbol='circle',rotation=0,id,name,value)=>{
@@ -25,7 +26,7 @@ export function paintPointCanvas(canvas:HTMLCanvasElement,frame:MapFrame,pixelRa
       if(patternOwner){const resolved=getFramePattern(frame,{kind:count>1?'cluster':layer.type,id:id!,name,value:value??null,layerId:layer.id,viewId});if(resolved.status==='invalid')throw resolved.diagnostic;if(resolved.value){const native=patternOwner.get(resolved.value.id,{x,y});if(native.status==='invalid')throw native.diagnostic;fill=native.value;}}
       ctx.beginPath();if(symbol==='circle')ctx.arc(x,y,radius,0,Math.PI*2);else{if(symbol!==lastSymbol||rotation!==lastRotation){vertices=pointSymbolVertices(symbol,rotation);lastSymbol=symbol;lastRotation=rotation;}for(let i=0;i<vertices.length;i++){const p=vertices[i]!;if(i===0)ctx.moveTo(x+p.x*radius,y+p.y*radius);else ctx.lineTo(x+p.x*radius,y+p.y*radius);}ctx.closePath();}ctx.fillStyle=fill;ctx.globalAlpha=opacity;ctx.fill();
       if(strokeWidth){ctx.globalAlpha=1;ctx.strokeStyle=stroke;ctx.lineWidth=strokeWidth;ctx.stroke();}
-      if(count>1){ctx.globalAlpha=1;ctx.font='11px system-ui,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#ffffff';ctx.fillText(String(count),x,y);}
+      if(count>1){ctx.globalAlpha=1;ctx.font='11px '+appearance.fontFamily;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=appearance.contrastText;ctx.fillText(String(count),x,y);}
     });
   }catch{releasePointCanvas(canvas);return false;}
   context.globalAlpha=1;return true;

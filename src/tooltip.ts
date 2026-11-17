@@ -1,5 +1,6 @@
 import type {MapFrame,MapResult,XY} from '@neural-maps/core';
 import type {MapItemContext,MapOptions,TooltipContent} from './types.js';
+import {getFrameMapAppearance} from './appearance.js';
 const invalid=(message:string):MapResult<never>=>({status:'invalid',diagnostic:{code:'INVALID_TOOLTIP_OPTIONS',message,path:'options.tooltip'}});
 export function validateTooltip(options:MapOptions):MapResult<true>{
   const value=options.tooltip;if(value===undefined)return {status:'ok',value:true};if(!value||typeof value!=='object')return invalid('Expected tooltip options.');
@@ -11,6 +12,7 @@ export function mapTooltip(element:HTMLElement,viewport:HTMLElement,frame:()=>Ma
   function detach(){if(!owner)return;const ids=(owner.getAttribute('aria-describedby')??'').split(/\s+/).filter(id=>id&&id!==element.id);if(ids.length)owner.setAttribute('aria-describedby',ids.join(' '));else owner.removeAttribute('aria-describedby');owner=undefined;}
   function hide(){element.style.display='none';detach();}
   return {hide,show(context:MapItemContext,anchor:XY|undefined,pointer?:XY,target?:Element){
+    const appearance=getFrameMapAppearance(frame(),options());element.style.background=appearance.tooltipBackground;element.style.color=appearance.tooltipText;element.style.fontFamily=appearance.fontFamily;
     const config=options().tooltip;if(config?.enabled===false){hide();return;}
     let content:string|TooltipContent|null|false;try{content=config?.formatter?config.formatter(context):context.name+' · '+formatNumber(context.value);}catch{hide();return;}
     if(content===null||content===false){hide();return;}const document=element.ownerDocument;
