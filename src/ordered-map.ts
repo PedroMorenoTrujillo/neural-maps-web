@@ -1,0 +1,37 @@
+import type {MapFrame,MapDiagnostic}from'@neural-maps/core';
+import type {MapOptions}from'./types.js';import type {MapSurfacePlan}from'./layer-compositor.js';
+import {orderedView}from'./ordered-view.js';import type {PointGpuPool}from'./point-gpu-pool.js';
+import type {createViewTargetRegistry}from'./view-registry.js';
+import {escapeXml,insetField}from'./svg.js';import {getFrameMapAppearance}from'./appearance.js';
+import {serializePointImageDefinitions}from'./point-image-svg.js';import {paintAnnotationOverlay}from'./annotation-overlay.js';
+import {MapRenderError}from'./svg-budget.js';
+interface Entry {readonly node:HTMLDivElement;readonly border:SVGSVGElement;readonly owner:ReturnType<typeof orderedView>;}
+/** Custom stack composition is isolated from the unchanged single-SVG default path. */
+export function orderedMap(document:Document,pool:PointGpuPool,invalidate:()=>void,onFallback:(diagnostic:MapDiagnostic,viewId:string)=>void,targets:ReturnType<typeof createViewTargetRegistry>){
+ const main=orderedView(document,pool,invalidate,diagnostic=>onFallback(diagnostic,'main'));let entries=new Map<string,Entry>(),active=false,insetContainer:HTMLDivElement|undefined,disposed=false;
+ function entry(id:string):Entry{const node=document.createElement('div'),border=document.createElementNS('http://www.w3.org/2000/svg','svg');node.className='nm-inset-surface';node.setAttribute('data-map-inset',id);node.tabIndex=0;node.setAttribute('role','group');border.setAttribute('aria-label','Anotaciones de '+id);border.style.cssText='position:absolute;inset:0;width:100%;height:100%;max-width:none;pointer-events:none';node.append(border);return {node,border,owner:orderedView(document,pool,invalidate,diagnostic=>onFallback(diagnostic,id))};}
+ return {
+  get active(){return active;},get renderer(){return main.state?.renderer??'svg';},get diagnostic(){return main.state?.diagnostic;},get bitmapBytes(){let bytes=main.bitmapBytes;for(const view of entries.values())bytes+=view.owner.bitmapBytes;return bytes;},
+  candidateBitmapBytes(plan:MapSurfacePlan,options:MapOptions){let bytes=main.candidateBitmapBytes(plan.views[0]!,options);for(const view of plan.views.slice(1))bytes+=entries.get(view.id)?.owner.candidateBitmapBytes(view,options)??view.runs.filter(run=>run.kind==='points').length*view.width*view.height*4;return bytes;},
+  prepare(frame:MapFrame,options:MapOptions,selected:string|null,selectedArea:MapOptions['selectedArea'],namespace:string,plan:MapSurfacePlan){
+   if(disposed)throw new MapRenderError('MAP_VIEW_DISPOSED','The custom compositor was disposed.','render');
+   const staged:Array<{id:string;entry:Entry;fresh:boolean;candidate:ReturnType<ReturnType<typeof orderedView>['prepare']>}>=[];let primary:ReturnType<ReturnType<typeof orderedView>['prepare']>|undefined;
+   try{primary=main.prepare(plan.views[0]!,options,selected,selectedArea,namespace,namespace+'-view-0');let characters=primary.svgCharacters;
+    for(const [index,view]of plan.views.slice(1).entries()){const old=entries.get(view.id),next=old??entry(view.id);let candidate:ReturnType<typeof next.owner.prepare>;try{candidate=next.owner.prepare(view,options,selected,selectedArea,namespace,namespace+'-view-'+(index+1));}catch(error){if(!old)next.owner.dispose();throw error;}staged.push({id:view.id,entry:next,fresh:!old,candidate});characters+=candidate.svgCharacters;if(characters>32_000_000)throw new MapRenderError('SVG_EXPORT_BUDGET','Combined ordered views exceed their XML character budget.','render');}
+    const appearance=getFrameMapAppearance(frame,options),e=escapeXml,defs=options.pointImages?serializePointImageDefinitions(frame,options.pointImages,namespace,options):'',backdrop=`<svg xmlns="http://www.w3.org/2000/svg" data-neural-map="" width="${frame.width}" height="${frame.height}" viewBox="0 0 ${frame.width} ${frame.height}" role="img" aria-label="${e(options.title??'Mapa')}" font-family="${e(appearance.fontFamily)}"><title>${e(options.title??'Neural Maps')}</title><desc>${e(options.description??frame.source.attribution)}</desc>${defs}<rect data-map-background="" width="${frame.width}" height="${frame.height}" fill="${appearance.background}"/><g data-map-raster-credits=""></g></svg>`;
+    if(characters+backdrop.length>32_000_000)throw new MapRenderError('SVG_EXPORT_BUDGET','Ordered geometry and image definitions exceed the XML character budget.','render');
+    const acceptedMain=primary;let done=false;return {frame,backdrop,svgCharacters:characters+backdrop.length,commit(stage:HTMLElement,rootSvg:SVGSVGElement,foreground:SVGSVGElement){if(done)return;done=true;
+      acceptedMain.commit(stage,foreground);const state=main.state!;targets.set('main',frame,stage,[rootSvg,...state.svgs],state.points.map(output=>output.canvas),foreground,state.points);
+      if(!insetContainer){insetContainer=document.createElement('div');insetContainer.setAttribute('data-inset-surfaces','');insetContainer.style.cssText='position:absolute;inset:0;pointer-events:none';}if(insetContainer.parentElement!==stage)stage.append(insetContainer);
+      const retained=new Map<string,Entry>();for(const item of staged){const inset=frame.insets.find(view=>view.id===item.id)!,b=inset.bounds,next=item.entry;next.node.setAttribute('aria-label',inset.name);next.node.style.cssText=`position:absolute;left:${b.left/frame.width*100}%;top:${b.top/frame.height*100}%;width:${(b.right-b.left)/frame.width*100}%;height:${(b.bottom-b.top)/frame.height*100}%;pointer-events:auto;overflow:hidden;outline-offset:-3px;box-sizing:border-box;background:${inset.background}`;
+       next.node.style.clipPath=inset.shape==='ellipse'?'ellipse(50% 50% at 50% 50%)':inset.shape==='polygon'?`polygon(evenodd,${inset.field.map(p=>p.x/inset.frame.width*100+'% '+p.y/inset.frame.height*100+'%').join(',')})`:'inset(0)';next.node.style.touchAction=options.touchInteraction==='page'?'auto':'none';insetContainer.append(next.node);
+       item.candidate.commit(next.node,next.border);paintAnnotationOverlay(next.border,inset.frame,frame,options,item.id,'<g data-inset-border="" pointer-events="none">'+insetField(inset,`fill="none" stroke="${inset.borderColor}" stroke-width="${inset.borderWidth}" vector-effect="non-scaling-stroke"`)+'</g>');const child=next.owner.state!;targets.set(item.id,inset.frame,next.node,child.svgs,child.points.map(output=>output.canvas),next.border,child.points);next.node.setAttribute('data-point-renderer',child.renderer);if(child.diagnostic)next.node.setAttribute('data-point-renderer-fallback',child.diagnostic.code);else next.node.removeAttribute('data-point-renderer-fallback');retained.set(item.id,next);
+      }
+      for(const [id,old]of entries)if(!retained.has(id)){old.owner.dispose();old.node.remove();}entries=retained;targets.retain(new Set(['main',...entries.keys()]));active=true;
+     },discard(){if(done)return;done=true;acceptedMain.discard();for(const item of staged){item.candidate.discard();if(item.fresh)item.entry.owner.dispose();}}};
+   }catch(error){primary?.discard();for(const item of staged){item.candidate.discard();if(item.fresh)item.entry.owner.dispose();}throw error;}
+  },
+  clear(){main.clear();for(const value of entries.values()){value.owner.dispose();value.node.remove();}entries.clear();insetContainer?.remove();insetContainer=undefined;active=false;},
+  dispose(){if(disposed)return;disposed=true;main.dispose();for(const value of entries.values()){value.owner.dispose();value.node.remove();}entries.clear();insetContainer?.remove();insetContainer=undefined;active=false;}
+ };
+}

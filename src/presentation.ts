@@ -2,6 +2,7 @@ import type {MapResult} from '@neural-maps/core';
 import type {MapController} from './types.js';
 import {inlineRasterSvg} from './raster.js';
 import {escapeXml} from './xml.js';
+import {bitmapExportSvg} from './bitmap-export-source.js';
 
 export interface MapPresentationOptions {readonly printTitle?:string;readonly onError?:(diagnostic:Extract<MapResult<never>,{status:'invalid'}>['diagnostic'])=>void;}
 export interface MapPresentationState {readonly fullscreen:boolean;readonly printing:boolean;readonly busy:boolean;readonly destroyed:boolean;}
@@ -54,7 +55,7 @@ export function createMapPresentation(controller:MapController,options:MapPresen
       if(busy||iframe)return fail('PRESENTATION_BUSY','A presentation request is already pending.');
       busy=true;const epoch=++generation;
       try{
-        const frame=controller.getFrame(),title=options.printTitle??controller.captureState().options.title??'Neural Maps',svg=await inlineRasterSvg(controller.exportSvg(),frame,document,window as Window&typeof globalThis).catch(()=>{throw Error('Raster print preparation failed: the provider must allow CORS and all visible tiles must load.');});
+        const frame=controller.getFrame(),title=options.printTitle??controller.captureState().options.title??'Neural Maps',svg=await inlineRasterSvg(bitmapExportSvg(controller),frame,document,window as Window&typeof globalThis).catch(()=>{throw Error('Raster print preparation failed: the provider must allow CORS and all visible tiles must load.');});
         if(destroyed||epoch!==generation)return fail('PRESENTATION_DESTROYED','Print request was cancelled.');
         const node=document.createElement('iframe');node.setAttribute('title','Print '+title);node.setAttribute('sandbox','allow-same-origin allow-modals');node.setAttribute('aria-hidden','true');node.style.cssText='position:fixed;width:1px;height:1px;left:0;bottom:0;border:0;opacity:0;pointer-events:none';iframe=node;document.body.append(node);
         const printWindow=node.contentWindow,printDocument=node.contentDocument;if(!printWindow||!printDocument||typeof printWindow.print!=='function')throw Error('Browser printing is unavailable.');

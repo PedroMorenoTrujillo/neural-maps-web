@@ -1,7 +1,7 @@
 import type {MapDrawTarget} from '@neural-maps/core';
 
 export interface MapExportLayerSettings {
-  readonly position?:'overlay'|'geometry'|'screen';
+  readonly position?:'overlay'|'geometry'|'screen'|'foreground';
   /** Geometry fragments use this view's local pixel coordinates. Unknown or removed views are skipped. */
   readonly viewId?:string;
   /** Anchor a geometry fragment to this exact original drawing slot. */
@@ -20,17 +20,17 @@ function targetCopy(value:unknown):MapDrawTarget {
   if(Object.getOwnPropertyNames(value).some(key=>key!=='kind'&&!(layered&&key==='layerId'))||!Object.hasOwn(value,'kind'))throw new TypeError('Unexpected map drawing target metadata.');
   if(layered){identity(value.layerId);return Object.freeze({kind,layerId:value.layerId});}return Object.freeze({kind});
 }
-export function mapViewExportMarker(viewId:string,position:'geometry'|'screen'='geometry'):string {
-  identity(viewId);if(position!=='geometry'&&position!=='screen')throw new TypeError('Expected a geometry or screen export phase.');
-  return '<!--neural-map-view-'+(position==='screen'?'screen-':'')+'export-'+encoded(viewId)+'-->';
+export function mapViewExportMarker(viewId:string,position:'geometry'|'screen'|'foreground'='geometry'):string {
+  identity(viewId);if(position!=='geometry'&&position!=='screen'&&position!=='foreground')throw new TypeError('Expected a geometry or screen export phase.');
+  return '<!--neural-map-view-'+(position==='geometry'?'':position+'-')+'export-'+encoded(viewId)+'-->';
 }
 export function mapSlotExportMarker(viewId:string,target:MapDrawTarget,placement:'before'|'after'='after'):string {
   identity(viewId);const owned=targetCopy(target);if(placement!=='before'&&placement!=='after')throw new TypeError('Expected a before or after slot placement.');
   return '<!--neural-map-slot-export-'+encoded(viewId)+'-'+encoded(JSON.stringify([owned.kind,'layerId'in owned?owned.layerId:null]))+'-'+placement+'-->';
 }
-export function normalizeExportLayerSettings(settings:MapExportLayerSettings={}):Readonly<{position:'overlay'|'geometry'|'screen';viewId:string;target:MapDrawTarget|undefined;placement:'before'|'after';replaceAreaLayer:string|undefined}>{
+export function normalizeExportLayerSettings(settings:MapExportLayerSettings={}):Readonly<{position:'overlay'|'geometry'|'screen'|'foreground';viewId:string;target:MapDrawTarget|undefined;placement:'before'|'after';replaceAreaLayer:string|undefined}>{
   plain(settings);if(Object.getOwnPropertyNames(settings).some(key=>!['position','viewId','target','placement','replaceAreaLayer'].includes(key)))throw new TypeError('Unexpected export layer settings.');
-  const position=settings.position??'overlay',viewId=settings.viewId??'main';if(position!=='overlay'&&position!=='geometry'&&position!=='screen')throw new TypeError('Expected an overlay, geometry or screen export position.');identity(viewId);
+  const position=settings.position??'overlay',viewId=settings.viewId??'main';if(position!=='overlay'&&position!=='geometry'&&position!=='screen'&&position!=='foreground')throw new TypeError('Expected an overlay, geometry or screen export position.');identity(viewId);
   const replaceAreaLayer=settings.replaceAreaLayer;if(replaceAreaLayer!==undefined){identity(replaceAreaLayer);if(position!=='geometry')throw new TypeError('An area replacement requires a geometry position.');}
   const target=settings.target===undefined?(replaceAreaLayer===undefined?undefined:Object.freeze({kind:'area' as const,layerId:replaceAreaLayer})):targetCopy(settings.target),placement=settings.placement??'after';
   if(placement!=='before'&&placement!=='after')throw new TypeError('Expected a before or after slot placement.');

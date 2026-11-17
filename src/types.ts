@@ -94,6 +94,8 @@ export interface PlannedAnnotation {
 }
 export interface MapAnnotationScene {readonly items:readonly PlannedAnnotation[];readonly totalCount:number;readonly hiddenCount:number;readonly unresolved:readonly Readonly<{layerId:string;id:string;reason:'anchor-unavailable'|'mixed-views'}>[];}
 export interface MapOptions {
+  /** Stable drawing order shared by Core picking, all Web surfaces and exports. */
+  readonly layerOrder?:readonly import('@neural-maps/core').MapLayerOrderEntry[];
   readonly pointImages?:import('./point-image-types.js').PointImageResources;
   readonly interaction?:import('./interaction.js').MapInteractionOptions;
   readonly theme?:import('./appearance.js').MapThemeName|import('./appearance.js').MapTheme;

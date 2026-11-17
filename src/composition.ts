@@ -1,3 +1,4 @@
+import {getMapViewTargets} from './view-registry.js';
 import {prepareMapAnchor,resolveMapAnchor,getMapView} from '@neural-maps/core';
 import type {MapAnchor,MapFrame,MapResult,ResolvedMapAnchor,Position,JsonValue} from '@neural-maps/core';
 import type {MapController,MapSnapshot} from './types.js';
@@ -77,10 +78,7 @@ export function createMapComposition<T>(map:MapController,items:readonly MapComp
   const report=(code:string,error:unknown)=>{const result=fail(code,error instanceof Error?error.message:String(error));if(result.status==='invalid')try{options.onError?.(result.diagnostic);}catch{/* An observer cannot abort another owner's cleanup. */}return result;};
   const dispose=(entry:Entry)=>{entry.remove();try{entry.renderer?.destroy();}catch(error){report('COMPOSITION_DESTROY_FAILED',error);}entry.renderer=undefined;entry.node.remove();};
   function target(frame:MapFrame,viewId:string,screen:boolean):SVGGElement|undefined{
-    const root=map.getElement();let svg:SVGElement|null;
-    if(viewId==='main')svg=root.querySelector('[data-map-annotation-overlay]');
-    else{const view=[...root.querySelectorAll<HTMLElement>('[data-map-inset]')].find(node=>node.getAttribute('data-map-inset')===viewId);svg=view?.querySelector('svg[aria-label^="Anotaciones"]')??null;}
-    return svg?.querySelector(screen?'[data-map-screen-annotations]':'[data-map-overlay-geometry]')??undefined;
+    const svg=getMapViewTargets(map.getElement(),viewId)?.foreground;return svg?.querySelector<SVGGElement>(screen?'[data-map-screen-annotations]':'[data-map-overlay-geometry]')??undefined;
   }
   function paint():MapResult<MapCompositionState>{
     if(destroyed)return fail('COMPOSITION_DESTROYED','Composition owner was destroyed.');if(painting){again=true;return {status:'ok',value:state};}

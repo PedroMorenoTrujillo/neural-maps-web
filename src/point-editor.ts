@@ -1,5 +1,5 @@
 import {mapInteractionRule,queryInteractionItems} from './interaction.js';
-import {hitTestPoint,pixelToLonLat,lonLatToPixel,mapInsetAt,pointSymbolPath} from '@neural-maps/core';
+import {pixelToLonLat,lonLatToPixel,mapInsetAt,pointSymbolPath} from '@neural-maps/core';
 import type {MapFrame,MapResult,PlannedPoint,Position,XY} from '@neural-maps/core';
 import type {MapController,MapPointEditor,PointEditorOptions,PointEditProposal} from './types.js';
 const invalid=(message:string):MapResult<never>=>({status:'invalid',diagnostic:{code:'INVALID_POINT_EDITOR',message,path:'pointEditor'}});
@@ -40,7 +40,7 @@ export function createPointEditor(map:MapController,options:PointEditorOptions):
     const e=event as PointerEvent;suppressUntil=0;if(drag){if(drag.id!==e.pointerId){e.preventDefault();e.stopImmediatePropagation();cancel('multitouch');}return;}
     const target=e.target as Element,annotation=target.closest?.('[data-annotation]');if(annotation&&mapInteractionRule(map.captureState().options.interaction,{kind:'annotation',layerId:annotation.getAttribute('data-annotation-layer')??undefined}).tracking)return;if(target!==root&&!target.closest?.('.nm-map-surface'))return;
     if(e.button!==undefined&&e.button!==0||e.pointerType==='touch'&&(options.touch===false||root.querySelector<HTMLElement>('.nm-map-surface')?.style.touchAction==='auto'))return;
-    const frame=map.getFrame(),p=pixel(e,frame),interaction=map.captureState().options.interaction;let point=p?hitTestPoint(frame,p.x,p.y,tolerance):undefined;if(point&&!mapInteractionRule(interaction,{kind:'point',layerId:point.layerId}).tracking&&p){const result=queryInteractionItems(frame,p.x,p.y,{kinds:['point','bubble','cluster'],tolerance,maxItems:1},interaction,'tracking'),item=result.status==='ok'?result.value.items[0]:undefined;point=item&&'point' in item?item.point:undefined;}if(!point||point.count!==1||layers&&!layers.has(point.layerId)||!mapInteractionRule(interaction,{kind:'point',layerId:point.layerId}).tracking)return;
+    const frame=map.getFrame(),p=pixel(e,frame),interaction=map.captureState().options.interaction;const found=p?queryInteractionItems(frame,p.x,p.y,{tolerance,maxItems:1},interaction,'tracking'):undefined,item=found?.status==='ok'?found.value.items[0]:undefined,point=item&&'point' in item?item.point:undefined;if(!point||point.count!==1||layers&&!layers.has(point.layerId)||!mapInteractionRule(interaction,{kind:'point',layerId:point.layerId}).tracking)return;
     e.stopImmediatePropagation();map.hideTooltip();drag={id:e.pointerId,point,frame,start:{x:e.clientX,y:e.clientY},viewId:point.viewId??'main',moved:false,proposal:undefined};
   });
   listen(window,'pointermove',event=>{

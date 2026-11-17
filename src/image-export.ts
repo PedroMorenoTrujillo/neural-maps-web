@@ -1,6 +1,8 @@
 import type {MapFrame,MapResult} from '@neural-maps/core';
 import type {MapController} from './types.js';
 import {inlineRasterSvg} from './raster.js';
+import {bitmapExportSvg} from './bitmap-export-source.js';
+import {MapRenderError} from './svg-budget.js';
 
 export interface MapImageExportOptions {
   readonly type?:'image/png'|'image/jpeg'|'image/webp';
@@ -45,7 +47,7 @@ export async function exportMapImage(controller:MapController,options:MapImageEx
   void cancellation.catch(()=>{});
   remove=controller.onDestroy(()=>{cancelled=true;rejectCancellation(Error('Map was destroyed during export.'));});
   try{
-    const originalSvg=controller.exportSvg();
+    const originalSvg=bitmapExportSvg(controller);
     const svg=await Promise.race([inlineRasterSvg(originalSvg,frame,document,window as Window&typeof globalThis).catch(()=>{throw Error('Raster image export failed: the provider must allow CORS and all visible tiles must load.');}),cancellation]);
     if(cancelled)throw Error('Map was destroyed during export.');
     const objectUrls=window.URL??URL;
@@ -60,7 +62,7 @@ export async function exportMapImage(controller:MapController,options:MapImageEx
     const blob=await Promise.race([new Promise<Blob>((resolve,reject)=>canvas!.toBlob(value=>value?resolve(value):reject(Error('Image encoding failed.')),plan.type,plan.quality)),cancellation]);
     if(blob.type!==plan.type)return fail('IMAGE_TYPE_UNSUPPORTED','The browser did not encode the requested image format.');
     return ok(blob);
-  }catch(error){return fail(cancelled?'MAP_DESTROYED':'IMAGE_EXPORT_FAILED',error instanceof Error?error.message:'Image export failed.');}
+  }catch(error){if(!cancelled&&error instanceof MapRenderError)return {status:'invalid',diagnostic:error.diagnostic};return fail(cancelled?'MAP_DESTROYED':'IMAGE_EXPORT_FAILED',error instanceof Error?error.message:'Image export failed.');}
   finally{remove();if(timer!==undefined)clearTimeout(timer);if(image)image.removeAttribute('src');if(url)(window.URL??URL).revokeObjectURL(url);if(canvas){canvas.width=0;canvas.height=0;}}
 }
 

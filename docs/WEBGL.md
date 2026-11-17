@@ -1,6 +1,6 @@
 # Optional WebGL2 point renderer
 
-`pointRenderer: 'webgl'` selects an optional WebGL2 backend in `createMap`. Automatic selection continues to use the existing SVG/Canvas2D policy; GPU selection is explicit until real browser/GPU validation is complete. Each main/inset view owns a separate GPU surface and can independently fall back to Canvas2D, then complete SVG. Geographic data, original IDs and CPU picking do not depend on the drawing backend.
+`pointRenderer: 'webgl'` selects an optional WebGL2 backend in `createMap`. Automatic selection continues to use the existing SVG/Canvas2D policy; GPU selection is explicit until real browser/GPU validation is complete. The high-level map owns one shared private GPU scratch. Each completed batch is copied immediately into a separate Canvas2D output; views/batches independently fall back to Canvas2D, then bounded SVG. Accepted outputs stay immutable during candidate preparation. Geographic data, original IDs and CPU picking do not depend on the drawing backend.
 
 ```ts
 const result = createMap(host, preparedMap, {
@@ -12,7 +12,7 @@ const result = createMap(host, preparedMap, {
 });
 ```
 
-The actual view backend is exposed on `.nm-map-surface` / `[data-map-inset]` as `data-point-renderer="webgl|canvas|svg"`; fallback adds `data-point-renderer-fallback` with its diagnostic code. The observer runs after painting, deduplicates an unchanged diagnostic per view, catches observer exceptions, and does not run after destruction. Recovery clears the fallback attribute. No GPU is requested for `auto`, `canvas` or `svg`.
+The actual view backend is exposed on `.nm-map-surface` / `[data-map-inset]` as `data-point-renderer="webgl|canvas|svg|mixed"`; fallback adds `data-point-renderer-fallback` with its diagnostic code. The observer runs after painting, deduplicates an unchanged diagnostic per view, catches observer exceptions, and does not run after destruction. Recovery clears the fallback attribute. No GPU is requested for `auto`, `canvas` or `svg`.
 
 The lower-level owner is also exported for integrations that manage their own surfaces and budgets:
 
@@ -59,11 +59,11 @@ This is a payload budget, not a promise about physical driver memory, framebuffe
 
 Cluster count labels and patterns actually assigned to visible points/bubbles require fallback. They are never silently omitted. Region-only patterns do not force fallback, and their rules can skip per-point capability resolution. Pattern callbacks already captured by the frame are not rerun by the GPU renderer. A frame that exceeds budgets or has unsupported point content is rejected before any instance draw, and old GPU content is cleared. Future valid frames can use the same owner.
 
-SVG export continues through the existing CPU/Core serializer, with its full original point data. GPU readback is not an export source. CPU hit testing, keyboard navigation and source identities remain unchanged. Controller integration retains the existing SVG scene and its markers, routes and labels; annotation/selection overlays remain above the point bitmap, inset backgrounds and field masks retain their existing placement, and gestures transform only the active point surface.
+Vector SVG uses the CPU/Core serializer with an explicit 20,000-glyph budget. Image/PDF/print exports capture accepted copied outputs in their exact source slots, with complete vector geometry and legends. They do not directly read GPU scratch or build a million-glyph SVG. See [composition and export limits](LAYER-COMPOSITION.md). CPU hit testing, keyboard navigation and source identities remain unchanged. Controller integration retains the existing SVG scene and its markers, routes and labels; annotation/selection overlays remain above the point bitmap, inset backgrounds and field masks retain their existing placement, and gestures transform every active owning-view point and vector output exactly once, leaving fixed screen UI unchanged.
 
 ## Lifecycle
 
-Controller integration immediately hides a lost GPU surface and queues a bounded, coalesced repaint onto the fallback surface. It removes inactive GPU owners when switching away from WebGL and disposes all view surfaces when an inset or map is removed. Pending invalidation cannot revive a destroyed map.
+Controller integration retains the last accepted copied pixels on context loss and queues a bounded, coalesced transaction to install a complete fallback scene. It removes inactive GPU owners when switching away from WebGL and disposes all view surfaces when an inset or map is removed. Pending invalidation cannot revive a destroyed map.
 
 The owner subscribes to `webglcontextlost` and `webglcontextrestored`. Loss calls `preventDefault`, drops invalid GPU handles and requests fallback. CPU staging can remain for bounded reuse. Restoration requests invalidation; shaders, uniforms, VAO and buffer are recreated lazily on the next paint. `dispose` removes listeners, deletes valid GPU objects, releases staging/cache references, clears the bitmap and is idempotent. A disposed canvas can receive a new owner; one canvas cannot have two simultaneous owners.
 
@@ -71,6 +71,6 @@ The owner subscribes to `webglcontextlost` and `webglcontextrestored`. Loss call
 
 Node tests use a mock GPU and real Core frames. They cover context/capability failure, shader compile and program link failure cleanup, uniform data from all seven Core glyphs, bubble area radii and zero/null/negative values, opacity/color/rotation attributes, bounded buffer reuse/growth, fallback for clusters/assigned point patterns, permitted region-only patterns, context loss/restoration, disposal, dense streamed layers and input validation.
 
-Eight additional controller tests cover explicit opt-in, separate main/inset GPU surfaces, CPU callbacks, unchanged coast nodes, SVG/CSV export, per-view cluster fallback, patterned SVG fallback, context loss/restoration, mode changes, observer deduplication, touch previews and complete final SVG fallback.
+Controller and compositor tests cover explicit opt-in, shared scratch with independent main/inset/batch outputs, CPU callbacks, unchanged coast nodes, SVG/CSV export, per-view cluster fallback, patterned SVG fallback, context loss/restoration, mode changes, observer deduplication, touch previews and complete final SVG fallback.
 
 Mocks verify commands and metadata. They do not compile GLSL on a driver, rasterize pixels, measure GPU memory or establish FPS. Required next checks are real WebGL2 compilation across desktop/mobile browsers; image comparisons for every glyph/rotation/radius/stroke/opacity/DPR including concave symbols; `WEBGL_lose_context` restoration; exact fallback surface switching and inset masks; and browser performance/memory measurements on representative hardware. No performance advantage or complete rendering parity is claimed by this prototype.

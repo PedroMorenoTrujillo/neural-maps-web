@@ -1,9 +1,12 @@
 import type {MapDrawTarget,MapFrame} from '@neural-maps/core';
+import type {PointImageResources} from './point-image-types.js';
+export interface MapPointOutput {readonly canvas:HTMLCanvasElement;readonly frame:MapFrame;readonly layerIds:readonly string[];readonly renderer:'canvas'|'webgl';readonly imageResources:PointImageResources|undefined;readonly imageRevision:number;readonly generation:number;}
+
 
 export interface MapViewTargets {
  readonly id:string;readonly frame:MapFrame;readonly host:HTMLElement|SVGSVGElement;
  readonly svg:readonly SVGSVGElement[];readonly geometry:readonly SVGElement[];
- readonly canvases:readonly HTMLCanvasElement[];readonly foreground:SVGSVGElement|undefined;
+ readonly canvases:readonly HTMLCanvasElement[];readonly pointOutputs:readonly MapPointOutput[];readonly foreground:SVGSVGElement|undefined;
  readonly slots:ReadonlyMap<string,SVGElement>;
 }
 const registries=new WeakMap<HTMLElement,Map<string,MapViewTargets>>();
@@ -14,10 +17,10 @@ export function getMapSlotTarget(root:HTMLElement,viewId:string,target:MapDrawTa
 export function createViewTargetRegistry(root:HTMLElement){
  const views=new Map<string,MapViewTargets>();registries.set(root,views);
  return {
-  set(id:string,frame:MapFrame,host:HTMLElement|SVGSVGElement,svgs:readonly SVGSVGElement[],canvases:readonly HTMLCanvasElement[]=[],foreground?:SVGSVGElement){
+  set(id:string,frame:MapFrame,host:HTMLElement|SVGSVGElement,svgs:readonly SVGSVGElement[],canvases:readonly HTMLCanvasElement[]=[],foreground?:SVGSVGElement,pointOutputs:readonly MapPointOutput[]=[]){
    const slots=new Map<string,SVGElement>(),geometry:SVGElement[]=[];
    for(const svg of svgs){for(const group of svg.querySelectorAll<SVGElement>('[data-map-geometry]'))geometry.push(group);for(const node of svg.querySelectorAll<SVGElement>('[data-map-slot-kind]')){const kind=node.getAttribute('data-map-slot-kind')!,layerId=node.getAttribute('data-map-slot-layer'),target=(layerId===null?{kind}:{kind,layerId}) as MapDrawTarget;slots.set(mapTargetKey(target),node);}}
-   views.set(id,Object.freeze({id,frame,host,svg:Object.freeze([...svgs]),geometry:Object.freeze(geometry),canvases:Object.freeze([...canvases]),foreground,slots}));
+   views.set(id,Object.freeze({id,frame,host,svg:Object.freeze([...svgs]),geometry:Object.freeze(geometry),canvases:Object.freeze([...canvases]),pointOutputs:Object.freeze([...pointOutputs]),foreground,slots}));
   },
   retain(ids:ReadonlySet<string>){for(const id of views.keys())if(!ids.has(id))views.delete(id);},
   get:(id='main')=>views.get(id),
