@@ -62,7 +62,7 @@ test('controlled camera receives one proposal and does not self-apply a touch ge
 });
 test('cancellation, lost capture and blur discard previews without committing',()=>{
   for(const reason of ['pointercancel','lostpointercapture','blur']){const s=setup(),before=s.map.getFrame();s.pointer('pointerdown',1,140,120);s.pointer('pointermove',1,170,140);
-    if(reason==='blur')s.window.dispatchEvent(new s.window.Event('blur'));else s.pointer(reason,1,170,140,{target:reason==='lostpointercapture'?s.surface:s.window});
+    if(reason==='blur')s.window.dispatchEvent(new s.window.Event('blur'));else {if(reason==='lostpointercapture')s.captured.delete(1);s.pointer(reason,1,170,140,{target:reason==='lostpointercapture'?s.surface:s.window});}
     assert.equal(s.map.getFrame(),before);assert.equal(s.cameras.length,0);assert.equal(s.captured.size,0);assert.equal(s.surface.querySelector('[data-map-geometry]').getAttribute('transform'),null);s.pointer('pointerup',1,170,140);assert.equal(s.cameras.length,0);s.map.destroy();}
 });
 test('updates and destruction safely interrupt active gestures',()=>{
@@ -76,4 +76,18 @@ test('pinch zoom clamps and coincident touch points stay finite',()=>{
 test('mouse dragging is preserved and invalid touch options are transactional',()=>{
   const s=setup();s.pointer('pointerdown',1,140,120,{kind:'mouse'});s.pointer('pointermove',1,170,140,{kind:'mouse'});s.pointer('pointerup',1,170,140,{kind:'mouse'});close(s.map.getFrame().camera.panX,60);
   const frame=s.map.getFrame();assert.equal(s.map.updateOptions({touchInteraction:'invalid'}).status,'invalid');assert.equal(s.map.getFrame(),frame);assert.equal(s.surface.style.touchAction,'none');assert.equal(s.document.querySelector('button[aria-label="Acercar"]').style.width,'44px');s.map.destroy();
+});
+
+// Chromium's implicit touch capture transfers from the pressed SVG child to
+// the surface. The child's bubbled loss must not cancel the acquired gesture.
+test('implicit child capture transfer keeps drag and pinch continuous',()=>{
+ for(const pinch of [false,true]){
+  const s=setup(),child=s.surface.querySelector('[data-feature]');
+  s.pointer('pointerdown',1,140,120,{target:child});s.pointer('pointermove',1,160,130);
+  s.pointer('lostpointercapture',1,160,130,{target:child});
+  assert(s.captured.has(1));assert(s.surface.querySelector('[data-map-geometry]').hasAttribute('transform'));
+  if(pinch){s.pointer('pointerdown',2,240,130,{target:child});s.pointer('lostpointercapture',2,240,130,{target:child});s.pointer('pointermove',2,320,130);s.pointer('pointerup',2,320,130);}
+  s.pointer('pointermove',1,170,140);s.pointer('pointerup',1,170,140);
+  assert.equal(s.cameras.length,1);assert(s.map.getFrame().camera.panX!==0);assert.equal(s.map.getFrame().camera.zoom,pinch?2:1);assert.equal(s.captured.size,0);s.map.destroy();
+ }
 });

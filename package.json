@@ -28,6 +28,7 @@
     "check": "npm test && npm run pack:local && node tooling/verify-package.mjs",
     "bundle:showcase": "npm run build && node tooling/bundle-showcase.mjs",
     "check:showcase": "node tooling/verify-showcase.mjs",
-    "benchmark:points": "npm run build && node tooling/benchmark-points.mjs"
+    "benchmark:points": "npm run build && node tooling/benchmark-points.mjs",
+    "check:browser": "node tooling/verify-browser.mjs"
   }
 }

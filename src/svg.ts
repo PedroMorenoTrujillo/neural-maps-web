@@ -164,7 +164,7 @@ export function serializeMapSvg(frame:MapFrame,options:MapOptions={},selectedId?
   if(includePointLayers)checkVectorPoints([{id:'main',frame},...(includeInsets?frame.insets:[])].reduce((count,view)=>count+view.frame.markers.length+view.frame.pointLayers.reduce((n,layer)=>n+(pointBitmaps?.get(view.id)?.has(layer.id)?0:layer.drawCount),0),0));
   output.append(`<svg xmlns="http://www.w3.org/2000/svg" width="${frame.width}" height="${frame.height}" viewBox="0 0 ${frame.width} ${frame.height}" role="img" aria-label="${e(options.title??'Mapa')}" data-neural-map="" font-family="${e(appearance.fontFamily)}"><title>${e(options.title??'Neural Maps')}</title><desc>${e(options.description??frame.source.attribution)}</desc>`);
   if(options.pointImages)output.append(serializePointImageDefinitions(frame,options.pointImages,namespace,options));
-  output.append(`<defs><clipPath id="${clip}"><rect width="${frame.width}" height="${frame.height}" rx="${appearance.borderRadius}"/></clipPath></defs><g clip-path="url(#${clip})"><rect data-map-background="" width="${frame.width}" height="${frame.height}" fill="${appearance.background}"/>`);
+  output.append(`<defs><clipPath id="${clip}"><rect data-map-frame-clip="" width="${frame.width}" height="${frame.height}" rx="${appearance.borderRadius}"/></clipPath></defs><g clip-path="url(#${clip})"><rect data-map-background="" width="${frame.width}" height="${frame.height}" fill="${appearance.background}"/>`);
   output.append(serializeScene(frame,options,selectedId,includePointLayers,selectedArea,'main',frame,namespace+'-view-0',namespace,pointBitmaps?.get('main')));output.append('<g data-map-insets="">');
   if(includeInsets)for(const inset of frame.insets)output.append(serializeInset(inset,options,selectedId,selectedArea,namespace,includePointLayers,frame,namespace,pointBitmaps?.get(inset.id)));
   output.append('</g><!--neural-map-export-layers-->');output.append(serializeLayerLegend(frame,options));output.append(serializeMapColorLegends(frame,options,namespace));output.append(serializeMapBubbleLegends(frame,options,namespace,{resources:options.pointImages,namespace,includeDefinitions:false}));output.append('<g data-map-raster-credits="">'+serializeRasterCredits(frame)+'</g>');
@@ -177,13 +177,20 @@ const cell=(x:unknown)=>{let s=String(x??'');if(typeof x!=='number'&&/^[=+@\-\t\
 const csv=(rows:readonly (readonly unknown[])[])=>rows.map(row=>row.map(cell).join(',')).join('\r\n');
 export function exportMapCsv(frame:MapFrame):string{return csv([['id','name','value','availability'],...frame.baseFeatures.map(f=>[f.id,f.name,f.value,f.availability])]);}
 /** Exports originals, including offscreen members hidden behind clusters. */
-export function exportPointsCsv(options:MapOptions):string{return csv([['layer','id','name','longitude','latitude','value','availability','source_feature_id','color_value','color_availability'],...(options.pointLayers??[]).flatMap(layer=>{
-  if(layer.regionData){const placed=new Map(layer.points.map(point=>[point.id,point]));return layer.regionData.map(row=>{const id=row.id??row.featureId,point=placed.get(id);return [layer.id,id,point?.name??id,point?.coordinate[0],point?.coordinate[1],row.value,getPreparedPointAvailability(layer,id),row.featureId,row.colorValue,row.colorValue===undefined?'absent':row.colorValue===null?'null':'value'];});}
-  return layer.points.map(point=>[layer.id,point.id,point.name??point.id,point.coordinate[0],point.coordinate[1],point.value,getPreparedPointAvailability(layer,point.id),'',point.colorValue,point.colorValue===undefined?'absent':point.colorValue===null?'null':'value']);
-})]);}
+export function exportPointsCsv(options:MapOptions):string{
+ const layers=options.pointLayers??[],planar=layers.some(layer=>layer.coordinateSpace==='planar'),header=['layer','id','name',...(planar?['x','y']:['longitude','latitude']),'value','availability','source_feature_id','color_value','color_availability',...(planar?['coordinateSpace']:[])];
+ return csv([header,...layers.flatMap(layer=>{
+  const tail=planar?[layer.coordinateSpace]:[];
+  if(layer.regionData){const placed=new Map(layer.points.map(point=>[point.id,point]));return layer.regionData.map(row=>{const id=row.id??row.featureId,point=placed.get(id);return [layer.id,id,point?.name??id,point?.coordinate[0],point?.coordinate[1],row.value,getPreparedPointAvailability(layer,id),row.featureId,row.colorValue,row.colorValue===undefined?'absent':row.colorValue===null?'null':'value',...tail];});}
+  return layer.points.map(point=>[layer.id,point.id,point.name??point.id,point.coordinate[0],point.coordinate[1],point.value,getPreparedPointAvailability(layer,point.id),'',point.colorValue,point.colorValue===undefined?'absent':point.colorValue===null?'null':'value',...tail]);
+ })]);
+}
 
 export function exportAreasCsv(options:MapOptions):string{return csv([['layer','id','name','value','availability'],...(options.areaLayers??[]).flatMap(layer=>{const values=new Map(layer.values.map(v=>[v.featureId,v.value]));return layer.map.features.map(f=>[layer.id,f.id,f.name,values.get(f.id),!values.has(f.id)?'absent':values.get(f.id)===null?'null':'value']);})]);}
 
 export function exportTilesCsv(options:MapOptions):string{return csv([['layer','id','name','x','y','value','availability'],...(options.tileLayers??[]).flatMap(layer=>layer.data.map(p=>[layer.id,p.id,p.name,p.x,p.y,p.value,p.value===undefined?'absent':p.value===null?'null':'value']))]);}
 
-export function exportRoutesCsv(options:MapOptions):string{return csv([['layer','id','name','value','coordinates','availability','color_value','color_availability'],...(options.routeLayers??[]).flatMap(layer=>layer.routes.map(r=>[layer.id,r.id,r.name,r.value,JSON.stringify(r.coordinates),getPreparedRouteAvailability(layer,r.id),r.colorValue,r.colorValue===undefined?'absent':r.colorValue===null?'null':'value']))]);}
+export function exportRoutesCsv(options:MapOptions):string{
+ const layers=options.routeLayers??[],planar=layers.some(layer=>layer.coordinateSpace==='planar');
+ return csv([['layer','id','name','value','coordinates','availability','color_value','color_availability',...(planar?['coordinateSpace']:[])],...layers.flatMap(layer=>layer.routes.map(route=>{const present=getPreparedRouteAvailability(layer,route.id);return [layer.id,route.id,route.name,present==='absent'?undefined:route.value,JSON.stringify(route.coordinates),present,route.colorValue,route.colorValue===undefined?'absent':route.colorValue===null?'null':'value',...(planar?[layer.coordinateSpace]:[])];}))]);
+}

@@ -118,7 +118,13 @@ export function mapGestures(
     if(g.moved){suppressUntil=Date.now()+650;commit(g.current);}
   });
   listen(window,'pointercancel',event=>{if(pointers.has((event as PointerEvent).pointerId))cancel();});
-  listen(target,'lostpointercapture',event=>{if(pointers.has((event as PointerEvent).pointerId))cancel();});
+  listen(target,'lostpointercapture',event=>{
+    const id=(event as PointerEvent).pointerId;
+    // Touch implicitly captures the original SVG child. Transferring that
+    // capture to this surface bubbles a loss from the child first; it does
+    // not mean that the surface has lost its active gesture.
+    if(event.target===target&&pointers.has(id)&&!target.hasPointerCapture?.(id))cancel();
+  });
   listen(window,'blur',cancel);
   // Safari's native gesture events must not zoom the page over an active map.
   // In page mode the browser keeps ownership of these gestures.

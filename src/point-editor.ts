@@ -8,14 +8,14 @@ interface Drag {readonly id:number;readonly point:PlannedPoint;readonly frame:Ma
 const editors=new WeakMap<MapController,MapPointEditor>();
 /** Optional controlled editor. A drag previews one glyph and proposes an edit; source data remains immutable. */
 export function createPointEditor(map:MapController,options:PointEditorOptions):MapResult<MapPointEditor>{
-  if(!map||map.isDestroyed())return invalid('Expected a live map.');if(!options||typeof options.onCommit!=='function')return invalid('An onCommit callback must apply accepted edits.');
+  if(!map||map.isDestroyed())return invalid('Expected a live map.');if(map.getFrame().coordinateSpace!=='geographic')return {status:'invalid',diagnostic:{code:'POINT_EDITOR_COORDINATE_SPACE_UNSUPPORTED',message:'Point editing currently requires geographic coordinates; planar X/Y editing is not supported.',path:'pointEditor.coordinateSpace'}};if(!options||typeof options.onCommit!=='function')return invalid('An onCommit callback must apply accepted edits.');
   if(editors.has(map))return invalid('This map already has a point editor.');
   if(options.axis!==undefined&&!['both','longitude','latitude'].includes(options.axis)||options.touch!==undefined&&typeof options.touch!=='boolean'||options.layers!==undefined&&(!Array.isArray(options.layers)||options.layers.some((id:unknown)=>typeof id!=='string'||!id)))return invalid('Invalid editable layers, axis or touch policy.');
   const threshold=options.threshold??4,tolerance=options.tolerance??6,bounds={...(options.bounds??{west:-180,east:180,south:-90,north:90})},snap=typeof options.snap==='number'?[options.snap,options.snap]:options.snap;
   if(!Number.isFinite(threshold)||threshold<0||threshold>100||!Number.isFinite(tolerance)||tolerance<0||tolerance>100||![bounds.west,bounds.east,bounds.south,bounds.north].every(Number.isFinite)||bounds.west<-180||bounds.west>180||bounds.east<-180||bounds.east>180||bounds.south<-90||bounds.north>90||bounds.south>bounds.north||snap!==undefined&&(!Array.isArray(snap)||snap.length!==2||snap.some((n:unknown)=>typeof n!=='number'||!Number.isFinite(n)||n<=0||n>360)))return invalid('Invalid edit thresholds, bounds or snapping grid.');
   for(const callback of [options.onPreview,options.onCancel,options.constrain])if(callback!==undefined&&typeof callback!=='function')return invalid('Expected edit callbacks.');
   const root=map.getElement(),document=root.ownerDocument,window=document.defaultView;if(!window)return invalid('Expected a connected Web map.');
-  const layers=options.layers?new Set(options.layers):undefined,axis=options.axis??'both',listeners:Array<()=>void>=[];let drag:Drag|undefined,ghost:SVGSVGElement|undefined,destroyed=false,suppressUntil=0;
+  const layers=options.layers?new Set(options.layers):undefined,axis=options.axis??'both',listeners:Array<()=>void>=[];let drag:Drag|undefined,ghost:SVGSVGElement|undefined,destroyed=false,suppressUntil=0,removeEvents=()=>{};
   const inside=(p:Position)=>p[1]>=bounds.south&&p[1]<=bounds.north&&(bounds.west<=bounds.east?p[0]>=bounds.west&&p[0]<=bounds.east:p[0]>=bounds.west||p[0]<=bounds.east);
   function listen(target:EventTarget,type:string,fn:EventListener){target.addEventListener(type,fn,{capture:true,passive:false});listeners.push(()=>target.removeEventListener(type,fn,true));}
   function geometry(){const svg=root.querySelector<SVGSVGElement>('svg[data-neural-map]')!;return {svg,box:svg.getBoundingClientRect()};}
@@ -37,7 +37,7 @@ export function createPointEditor(map:MapController,options:PointEditorOptions):
     const shape=document.createElementNS('http://www.w3.org/2000/svg','path');shape.setAttribute('fill-rule','evenodd');shape.setAttribute('d',pointSymbolPath(d.point.symbol,d.point.radius,d.point.rotation));shape.setAttribute('transform',`translate(${value.pixel.x},${value.pixel.y})`);shape.setAttribute('fill',d.point.color);shape.setAttribute('fill-opacity','.65');shape.setAttribute('stroke','#0f172a');shape.setAttribute('stroke-width','2');ghost.replaceChildren(shape);options.onPreview?.(value);
   }
   listen(root,'pointerdown',event=>{
-    const e=event as PointerEvent;suppressUntil=0;if(drag){if(drag.id!==e.pointerId){e.preventDefault();e.stopImmediatePropagation();cancel('multitouch');}return;}
+    const e=event as PointerEvent;if(map.getFrame().coordinateSpace!=='geographic'){cancel('frame-changed');return;}suppressUntil=0;if(drag){if(drag.id!==e.pointerId){e.preventDefault();e.stopImmediatePropagation();cancel('multitouch');}return;}
     const target=e.target as Element,annotation=target.closest?.('[data-annotation]');if(annotation&&mapInteractionRule(map.captureState().options.interaction,{kind:'annotation',layerId:annotation.getAttribute('data-annotation-layer')??undefined}).tracking)return;if(target!==root&&!target.closest?.('.nm-map-surface'))return;
     if(e.button!==undefined&&e.button!==0||e.pointerType==='touch'&&(options.touch===false||root.querySelector<HTMLElement>('.nm-map-surface')?.style.touchAction==='auto'))return;
     const frame=map.getFrame(),p=pixel(e,frame),interaction=map.captureState().options.interaction;const found=p?queryInteractionItems(frame,p.x,p.y,{tolerance,maxItems:1},interaction,'tracking'):undefined,item=found?.status==='ok'?found.value.items[0]:undefined,point=item&&'point' in item?item.point:undefined;if(!point||point.count!==1||layers&&!layers.has(point.layerId)||!mapInteractionRule(interaction,{kind:'point',layerId:point.layerId}).tracking)return;
@@ -55,7 +55,8 @@ export function createPointEditor(map:MapController,options:PointEditorOptions):
   listen(window,'blur',()=>cancel());
   listen(window,'keydown',event=>{if(drag&&(event as KeyboardEvent).key==='Escape'){event.preventDefault();event.stopImmediatePropagation();cancel();}});
   listen(root,'lostpointercapture',event=>{if((event as PointerEvent).pointerId===drag?.id)cancel();});
-  listen(root,'click',event=>{if(Date.now()<suppressUntil){event.preventDefault();event.stopImmediatePropagation();}});
-  function destroy(){if(destroyed)return;destroyed=true;try{cancel('destroyed');}finally{removeGhost();for(const remove of listeners)remove();unwatch();editors.delete(map);}}
+  listen(root,'click',event=>{if(map.getFrame().coordinateSpace!=='geographic')return;if(Date.now()<suppressUntil){event.preventDefault();event.stopImmediatePropagation();}});
+  function destroy(){if(destroyed)return;destroyed=true;try{cancel('destroyed');}finally{removeGhost();for(const remove of listeners)remove();removeEvents();unwatch();editors.delete(map);}}
+  removeEvents=map.subscribe(event=>{if(destroyed)return;if(drag&&event.frame!==drag.frame)cancel('frame-changed');if(event.frame.coordinateSpace!=='geographic')suppressUntil=0;},{types:['render','data']});
   const unwatch=map.onDestroy(destroy),editor:MapPointEditor=Object.freeze({isDragging:()=>!!drag,cancel:()=>cancel(),destroy});editors.set(map,editor);return {status:'ok',value:editor};
 }

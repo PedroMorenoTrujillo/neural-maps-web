@@ -154,3 +154,11 @@ real `createMap` controller in LinkeDOM. That integration changes logical mobile
 and desktop dimensions and checks original source identity and configuration
 restoration. It is not a physical browser, mobile gesture or visual acceptance
 result.
+
+## Rounded viewport and reproducible Chromium checks
+
+The fixed map stage clips all geometry, point bitmaps and annotations with the configured rounded radius; camera previews transform its contents, not this viewport mask. The frame border is painted in an untransformed foreground above SVG/Canvas/WebGL points. Root SVG clips are identified independently of image/pattern resource definitions, so changing the radius cannot update the wrong resource. SVG export retains its own final border and rounded frame.
+
+`npm run check:browser` is an optional local acceptance command. Install Playwright Core in the private development tooling or set `NEURAL_MAPS_PLAYWRIGHT_MODULE` to its module path, and optionally `NEURAL_MAPS_CHROMIUM_PATH` to the Chromium executable. It serves a temporary SDK fixture only on loopback and checks screenshot pixels for rounded corners/foreground borders across three renderers, default/custom order and two radii after zoom. It also checks Chromium CDP-emulated pan/pinch at DPR 3 and horizontal overflow at 320/390/549/768 pixels. The report is written to ignored `artifacts/browser-verification.json`. The default Node suite does not require a browser installation.
+
+A Chromium 156 headless run exercises real browser compositing and input events; its WebGL backend may be software. It does not establish physical mobile behavior, hardware GPU speed, Safari/Firefox compatibility, screen-reader acceptance or universal FPS. In particular, implicit touch capture transfer from an SVG child must not be confused with loss of the map surface's capture. The gesture regression suite covers that distinction.
