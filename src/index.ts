@@ -302,5 +302,6 @@ export {queryMapItems} from '@neural-maps/core';
 export {getPreparedPointAvailability,getPreparedRouteAvailability} from '@neural-maps/core';
 export {getMapTopologyReport} from '@neural-maps/core';
 export {getPreparedMapFeature} from '@neural-maps/core';
+export {preparePointSymbol,isPreparedPointSymbol,pointSymbolContours} from '@neural-maps/core';
 export {createMapResponsive} from './responsive.js';
 export type {MapResponsivePatch,MapResponsiveCondition,MapResponsiveRule,MapResponsiveDiagnostic,MapResponsiveState,MapResponsiveOptions,MapResponsive} from './responsive.js';

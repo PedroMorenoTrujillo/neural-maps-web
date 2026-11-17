@@ -34,7 +34,7 @@ export function createPointEditor(map:MapController,options:PointEditorOptions):
   }
   function preview(d:Drag,value:PointEditProposal){
     if(!ghost){ghost=document.createElementNS('http://www.w3.org/2000/svg','svg');ghost.setAttribute('data-point-edit-preview','');ghost.setAttribute('viewBox',`0 0 ${d.frame.width} ${d.frame.height}`);ghost.setAttribute('aria-hidden','true');ghost.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden;z-index:1';root.querySelector('[data-map-stage]')!.append(ghost);}
-    const shape=document.createElementNS('http://www.w3.org/2000/svg','path');shape.setAttribute('d',pointSymbolPath(d.point.symbol,d.point.radius,d.point.rotation));shape.setAttribute('transform',`translate(${value.pixel.x},${value.pixel.y})`);shape.setAttribute('fill',d.point.color);shape.setAttribute('fill-opacity','.65');shape.setAttribute('stroke','#0f172a');shape.setAttribute('stroke-width','2');ghost.replaceChildren(shape);options.onPreview?.(value);
+    const shape=document.createElementNS('http://www.w3.org/2000/svg','path');shape.setAttribute('fill-rule','evenodd');shape.setAttribute('d',pointSymbolPath(d.point.symbol,d.point.radius,d.point.rotation));shape.setAttribute('transform',`translate(${value.pixel.x},${value.pixel.y})`);shape.setAttribute('fill',d.point.color);shape.setAttribute('fill-opacity','.65');shape.setAttribute('stroke','#0f172a');shape.setAttribute('stroke-width','2');ghost.replaceChildren(shape);options.onPreview?.(value);
   }
   listen(root,'pointerdown',event=>{
     const e=event as PointerEvent;suppressUntil=0;if(drag){if(drag.id!==e.pointerId){e.preventDefault();e.stopImmediatePropagation();cancel('multitouch');}return;}
