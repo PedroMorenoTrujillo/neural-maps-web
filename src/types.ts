@@ -33,7 +33,14 @@ export interface MapLabelOptions extends MapLabelRule {
 }
 export interface MapLabel extends PlacedLabel {readonly context:MapItemContext;readonly color:string;readonly haloColor:string;readonly haloWidth:number;readonly fontFamily:string;readonly fontWeight?:'normal'|'bold';readonly fontStyle?:'normal'|'italic';readonly connectorStyle?:Readonly<{stroke:string;strokeWidth:number;dash:readonly number[]}>;readonly rootAnchor?:XY;readonly sourceViewId?:string;}
 export interface MapLabelScene {readonly labels:readonly MapLabel[];readonly candidateCount:number;readonly rejectedCount:number;readonly limitReached:boolean;readonly candidateLimitReached:boolean;}
-export interface TooltipContent {readonly title?:string;readonly lines:readonly string[];}
+/** Safe tooltip text; styles are applied to text nodes, never interpreted as markup. */
+export interface TooltipTextRun {
+  readonly text:string;readonly color?:string;readonly fontSize?:number;
+  readonly fontWeight?:'normal'|'bold';readonly fontStyle?:'normal'|'italic';
+}
+export interface TooltipRichText {readonly runs:readonly TooltipTextRun[];}
+export type TooltipText=string|TooltipRichText;
+export interface TooltipContent {readonly title?:TooltipText;readonly lines:readonly TooltipText[];}
 export interface MapTooltipOptions {
   readonly enabled?:boolean;readonly position?:'pointer'|'point'|'fixed';readonly fixedPosition?:'top-left'|'top-right'|'bottom-left'|'bottom-right';
   readonly offset?:number;readonly maxWidth?:number;readonly touch?:boolean;

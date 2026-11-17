@@ -4,6 +4,7 @@ import type {MapItemContext,MapOptions,TooltipContent} from './types.js';
 import {getFrameMapAppearance} from './appearance.js';
 import {sharedTooltipQuery} from './shared-tooltip.js';
 import {mapInteractionRule} from './interaction.js';
+import {readTooltipContent,tooltipContentFragment} from './tooltip-content.js';
 const invalid=(message:string):MapResult<never>=>({status:'invalid',diagnostic:{code:'INVALID_TOOLTIP_OPTIONS',message,path:'options.tooltip'}});
 const emptyShared:MapQueryOptions=Object.freeze({});
 const queryKinds=new Set(['region','area','tile','point','bubble','cluster','route','marker']);
@@ -19,7 +20,7 @@ export function validateTooltip(options:MapOptions):MapResult<true>{
   const value=options.tooltip;if(value===undefined)return {status:'ok',value:true};if(!value||typeof value!=='object'||Array.isArray(value))return invalid('Expected tooltip options.');
   if(value.enabled!==undefined&&typeof value.enabled!=='boolean'||value.touch!==undefined&&typeof value.touch!=='boolean'||value.position!==undefined&&!['pointer','point','fixed'].includes(value.position)||value.fixedPosition!==undefined&&!['top-left','top-right','bottom-left','bottom-right'].includes(value.fixedPosition)||value.offset!==undefined&&(!Number.isFinite(value.offset)||value.offset<0||value.offset>200)||value.maxWidth!==undefined&&(!Number.isFinite(value.maxWidth)||value.maxWidth<32||value.maxWidth>1000)||value.formatter!==undefined&&typeof value.formatter!=='function'||!validShared(value.shared)||value.sharedFormatter!==undefined&&typeof value.sharedFormatter!=='function'||value.onError!==undefined&&typeof value.onError!=='function')return invalid('Invalid tooltip positioning, formatter or dimensions.');return {status:'ok',value:true};
 }
-/** Text nodes form the only content boundary. A formatter cannot inject executable markup. */
+/** Structured runs style text nodes only. A formatter cannot inject executable markup. */
 export function mapTooltip(element:HTMLElement,viewport:HTMLElement,frame:()=>MapFrame,options:()=>MapOptions,bounds:()=>DOMRect,formatNumber:(value:number|null)=>string,alive:()=>boolean=()=>true){
   let owner:Element|undefined;const shared=sharedTooltipQuery();
   function detach(){if(!owner)return;const ids=(owner.getAttribute('aria-describedby')??'').split(/\s+/).filter(id=>id&&id!==element.id);if(ids.length)owner.setAttribute('aria-describedby',ids.join(' '));else owner.removeAttribute('aria-describedby');owner=undefined;}
@@ -35,15 +36,10 @@ export function mapTooltip(element:HTMLElement,viewport:HTMLElement,frame:()=>Ma
       }else{if(!context){hide();return;}const original=originalRouteContext(context,options());content=config?.formatter?config.formatter(original):original.name+' · '+(original.kind==='route'&&original.availability==='absent'?'Sin valor':original.kind==='route'&&original.availability==='null'?'Sin datos (null)':formatNumber(original.value));}
     }catch{error('TOOLTIP_FORMATTER_FAILED','The tooltip formatter failed.');return;}
     if(!alive()||frame()!==currentFrame||options().tooltip!==config||options().interaction!==interaction){hide();return;}
-    if(content===null||content===false){hide();return;}const document=element.ownerDocument;
-    try{
-      if(typeof content==='string'){if(content.length>(sharedContext?65536:16000)){error('TOOLTIP_CONTENT_BUDGET','The tooltip text exceeds its character budget.');return;}element.textContent=content;}
-      else if(content&&typeof content==='object'&&Array.isArray(content.lines)&&content.lines.length<=(sharedContext?257:128)&&content.lines.every(line=>typeof line==='string'&&line.length<=4000)&&(content.title===undefined||typeof content.title==='string'&&content.title.length<=4000)){
-        if(sharedContext&&content.lines.reduce((n,line)=>n+line.length,content.title?.length??0)>65536){error('TOOLTIP_CONTENT_BUDGET','The structured tooltip exceeds its character budget.');return;}
-        element.replaceChildren();if(content.title!==undefined){const title=document.createElement('strong');title.textContent=content.title;title.style.display='block';element.append(title);}for(const line of content.lines){const row=document.createElement('div');row.textContent=line;element.append(row);}
-      }else{error('INVALID_TOOLTIP_CONTENT','Expected bounded plain text or structured text.');return;}
-    }catch{error('INVALID_TOOLTIP_CONTENT','Unable to read tooltip content.');return;}
+    if(content===null||content===false){hide();return;}const parsed=readTooltipContent(content,!!sharedContext);if(parsed.status==='invalid'){error(parsed.diagnostic.code,parsed.diagnostic.message);return;}
+    let fragment:DocumentFragment;try{fragment=tooltipContentFragment(element.ownerDocument,parsed.value);}catch{error('INVALID_TOOLTIP_CONTENT','Unable to render tooltip text.');return;}
     if(!alive()||frame()!==currentFrame||options().tooltip!==config||options().interaction!==interaction){hide();return;}
+    element.replaceChildren(fragment);
     if(sharedContext){element.setAttribute('data-tooltip-count',String(sharedContext.items.length));element.setAttribute('data-tooltip-truncated',String(sharedContext.truncated));}else{element.removeAttribute('data-tooltip-count');element.removeAttribute('data-tooltip-truncated');}
     if(owner!==target)detach();owner=target;if(owner){const ids=new Set((owner.getAttribute('aria-describedby')??'').split(/\s+/).filter(Boolean));ids.add(element.id);owner.setAttribute('aria-describedby',[...ids].join(' '));}
     const box=viewport.getBoundingClientRect(),drawing=bounds(),width=box.width||drawing.width||frame().width,height=box.height||drawing.height||frame().height,gap=config?.offset??12;
