@@ -277,5 +277,6 @@ export {prepareProjectedMap} from '@neural-maps/core';
 export {querySharedTooltip} from './shared-tooltip.js';
 export type {MapSharedTooltipContext} from './shared-tooltip.js';
 export {queryMapItems} from '@neural-maps/core';
+export {getPreparedPointAvailability,getPreparedRouteAvailability} from '@neural-maps/core';
 export {createMapResponsive} from './responsive.js';
 export type {MapResponsivePatch,MapResponsiveCondition,MapResponsiveRule,MapResponsiveDiagnostic,MapResponsiveState,MapResponsiveOptions,MapResponsive} from './responsive.js';

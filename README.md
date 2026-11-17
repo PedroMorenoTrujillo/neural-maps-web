@@ -100,7 +100,7 @@ npm run check
 
 `setup` installs the locked development dependencies and links root `node_modules` to that private directory. `check` compiles, verifies available tests and creates an npm archive under ignored `artifacts/`; it does not publish. The generated `dist/`, dependency directories and archives are ignored by Git.
 
-The libraries are experimental 0.0.2 snapshots, not complete Highcharts Maps parity. Current user authorization permits local work only: no commits, remote creation, pushes, npm publication or showcase deployment without explicit permission.
+The libraries are experimental 0.0.2 snapshots, not complete Highcharts Maps parity. Local edits and commits are authorized for traceability. Remote repository creation, pushes, npm publication and showcase deployment are deferred until the user resumes them.
 
 Before setup, place `neural-maps-core` next to this repository. Build/check Core first. The development lockfile links that local package while the root runtime manifest retains its release version.
 
