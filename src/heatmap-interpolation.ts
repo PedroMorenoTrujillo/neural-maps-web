@@ -1,9 +1,13 @@
 import {createHeatmapSampler,createHeatmapColorSampler,getMapView,mapInsetAt,pixelToLonLat,resolveMapAnchor} from '@neural-maps/core';
 import type {PreparedHeatmapGrid,HeatmapSample,MapFrame,MapResult,ColorScale,Bounds,Position,MapInsetFrame} from '@neural-maps/core';
 import {escapeXml} from './xml.js';
+import {prepareHeatmapColorMask} from './heatmap-color-mask.js';
+import type {HeatmapColorClassMask} from './heatmap-color-mask.js';
 
 export interface HeatmapImageOptions {
   readonly viewId?:string;readonly method?:'bilinear'|'nearest';readonly colorScale?:ColorScale;
+  /** Presentation-only mask using the original source palette, independently of image colors. */
+  readonly colorClassMask?:HeatmapColorClassMask;
   readonly sourceIds?:readonly string[];
   /** Output pixels per logical view pixel. No silent downsampling. */
   readonly resolution?:number;readonly maxPixels?:number;readonly maxBufferBytes?:number;readonly includeValues?:boolean;
@@ -49,6 +53,8 @@ export async function renderHeatmapImage(frame:MapFrame,grid:PreparedHeatmapGrid
   if(signal?.aborted)return fail('HEATMAP_RENDER_CANCELLED','Heatmap rendering was cancelled.');
   const insetIndex=frame.insets.findIndex(inset=>inset.id===viewId),selected=insetIndex>=0?frame.insets[insetIndex]:undefined,insets=frame.insets.slice(Math.max(0,insetIndex)),edgeVisits=insets.reduce((sum,inset)=>sum+(inset.shape==='polygon'?inset.field.length:1),0)*(height+1);if(edgeVisits+count+(options.sourceIds?grid.cells.length+options.sourceIds.length:0)>maxWork)return fail('HEATMAP_WORK_BUDGET','Output pixels, source ownership and scanline field-edge visits exceed the configured work budget.');
   const sampler=createHeatmapSampler(grid,{method:options.method,sourceIds:options.sourceIds});if(sampler.status==='invalid')return sampler;const palette=createHeatmapColorSampler(grid,options.colorScale);if(palette.status==='invalid')return palette;
+  const maskProperty=Object.getOwnPropertyDescriptor(options,'colorClassMask');if('colorClassMask'in options&&(!maskProperty||!('value'in maskProperty)))return fail('INVALID_HEATMAP_COLOR_MASK','Color class masks must be own data properties.');
+  const mask=prepareHeatmapColorMask(maskProperty?.value);if(mask.status==='invalid')return mask;const visibleValue=mask.value;
   const yieldControl=options.yieldControl??(()=>new Promise<void>(resolve=>setTimeout(resolve,0)));
   try{
     const fields:Field[]=[];for(const inset of insets){const prepared=await field(inset,signal,yieldControl);if(!prepared||signal?.aborted)return fail('HEATMAP_RENDER_CANCELLED','Heatmap rendering was cancelled.');fields.push(prepared);}const placement:Bounds=Object.freeze(selected?{...selected.bounds}:{left:0,top:0,right:frame.width,bottom:frame.height}),selectedField=selected?fields[0]:undefined,occluders=selected?fields.slice(1):fields;
@@ -59,7 +65,7 @@ export async function renderHeatmapImage(frame:MapFrame,grid:PreparedHeatmapGrid
       for(let column=0;column<width;column++){
         const rootX=placement.left+(column+.5)*(placement.right-placement.left)/width;while(interval<intervals.length&&rootX>intervals[interval]![1])interval++;if(interval>=intervals.length||rootX<intervals[interval]![0])continue;
         projected[0]=((column+.5)*view.width/width-view.transform.offsetX)/view.transform.scale;const coordinate=view.projectionModel.inverse(projected);if(!coordinate||!view.projectionModel.visible(coordinate))continue;
-        const value=sampler.value.valueAt(coordinate);if(value===undefined)continue;const index=row*width+column,offset=index*4;if(!palette.value.write(value,rgba,offset))continue;if(values)values[index]=value;sampledCount++;
+        const value=sampler.value.valueAt(coordinate);if(value===undefined||visibleValue&&!visibleValue(value))continue;const index=row*width+column,offset=index*4;if(!palette.value.write(value,rgba,offset))continue;if(values)values[index]=value;sampledCount++;
       }
       if((row+1)%chunk===0||row+1===height){onProgress?.(Object.freeze({completedRows:row+1,totalRows:height}));if(row+1<height)await yieldControl();}
     }
