@@ -25,19 +25,19 @@ export function paintPointCanvas(canvas:HTMLCanvasElement,frame:MapFrame,pixelRa
   const imageState=isPointImageResources(pointImages)?pointImages.getState():undefined,imageRevision=imageState?.revision;const imageCache=new Map<import('@neural-maps/core').PreparedPointImage,ReturnType<typeof resolvePointImage>>();const ctx=context,appearance=getFrameMapAppearance(frame);ctx.lineJoin='round';
   let lastSymbol:PointSymbol|undefined,lastRotation:number|undefined,contours:readonly (readonly XY[])[]=[];
   try{
-    for(const layer of ordered.value)visitPointLayer(layer,(x,y,radius,color,opacity,stroke,strokeWidth,count,symbol='circle',rotation=0,id,name,value)=>{
+    for(const layer of ordered.value)visitPointLayer(layer,(x,y,radius,color,opacity,stroke,strokeWidth,count,symbol='circle',rotation=0,id,name,value,_colorValue,presentation)=>{
       if(radius<=0)return;
       if(isPreparedPointImage(symbol)){
         let resource=imageCache.get(symbol);if(!resource){resource=resolvePointImage(pointImages,symbol);imageCache.set(symbol,resource);}const left=symbol.bounds.left*radius,top=symbol.bounds.top*radius,width=symbol.width*radius,height=symbol.height*radius;
         ctx.save();try{ctx.translate(x,y);if(rotation)ctx.rotate(rotation*Math.PI/180);ctx.globalAlpha=opacity;
           if(resource.status==='ok'){ctx.drawImage(resource.value.image,left,top,width,height);if(strokeWidth){ctx.globalAlpha=1;ctx.strokeStyle=stroke;ctx.lineWidth=strokeWidth;ctx.strokeRect(left,top,width,height);}}
           else{const state=imageState?.destroyed?'disposed':imageState?pointImages!.get(symbol)?.status:undefined;ctx.strokeStyle=state==='error'||state==='disposed'?'#b91c1c':'#64748b';ctx.lineWidth=Math.max(1,strokeWidth);ctx.setLineDash([4,3]);ctx.strokeRect(left,top,width,height);}
-        }finally{ctx.restore();}return;
-      }ensurePatterns();let fill:string|CanvasPattern=color;
+        }finally{ctx.restore();}
+      }else{ensurePatterns();let fill:string|CanvasPattern=color;
       if(patternOwner){const resolved=getFramePattern(frame,{kind:count>1?'cluster':layer.type,id:id!,name,value:value??null,layerId:layer.id,viewId});if(resolved.status==='invalid')throw resolved.diagnostic;if(resolved.value){const native=patternOwner.get(resolved.value.id,{x,y});if(native.status==='invalid')throw native.diagnostic;fill=native.value;}}
       ctx.beginPath();if(symbol==='circle')ctx.arc(x,y,radius,0,Math.PI*2);else{if(symbol!==lastSymbol||rotation!==lastRotation){contours=pointSymbolContours(symbol,rotation);lastSymbol=symbol;lastRotation=rotation;}for(const vertices of contours){for(let i=0;i<vertices.length;i++){const p=vertices[i]!;if(i===0)ctx.moveTo(x+p.x*radius,y+p.y*radius);else ctx.lineTo(x+p.x*radius,y+p.y*radius);}ctx.closePath();}}ctx.fillStyle=fill;ctx.globalAlpha=opacity;if(symbol==='circle')ctx.fill();else ctx.fill('evenodd');
-      if(strokeWidth){ctx.globalAlpha=1;ctx.strokeStyle=stroke;ctx.lineWidth=strokeWidth;ctx.stroke();}
-      if(count>1){ctx.globalAlpha=1;ctx.font='11px '+appearance.fontFamily;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=appearance.contrastText;ctx.fillText(String(count),x,y);}
+      if(strokeWidth){ctx.globalAlpha=1;ctx.strokeStyle=stroke;ctx.lineWidth=strokeWidth;ctx.stroke();}}
+      const label=presentation?.clusterLabel;if(count>1&&label!==false){ctx.globalAlpha=1;ctx.font=(label?.fontSize??11)+'px '+appearance.fontFamily;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=label?.color??appearance.contrastText;ctx.fillText(String(count),x+(label?.offset?.[0]??0),y+(label?.offset?.[1]??0));}
     });
   }catch{releasePointCanvas(canvas);return false;}
   if((isPointImageResources(pointImages)?pointImages.getState().revision:undefined)!==imageRevision){releasePointCanvas(canvas);return false;}context.globalAlpha=1;return true;

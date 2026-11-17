@@ -35,6 +35,32 @@ const result = createMap(host, preparedMap, {
 
 `regions` supplies defaults. `regionStyles[id]` overrides individual source identities, including the same identities in insets and area layers. Styles support fill, stroke, stroke width, opacity and a bounded dash array. States merge in this order: defaults, region defaults, ID overrides, selected default, global state, ID state. Selection takes precedence over hover; inactive styles are opt-in. Source lines always retain `fill="none"`. An explicit fill override deliberately changes the visual encoding while the original numerical color/measurement remains available; it is not inserted as a new numerical color-axis class.
 
+### Source and area-layer overrides
+
+Use `source` for the base geography only, and `areaLayers[layerId]` for a particular area layer. Each accepts `{regions, regionStyles}` with the same validated fields and states. Two layers can retain the same original province ID while using different appearance:
+
+```ts
+appearance: {
+  regionStyles: { 'original-province-id': { stroke: '#ffffff' } },
+  source: { regions: { opacity: 0.4 } },
+  areaLayers: {
+    population: {
+      regionStyles: {
+        'original-province-id': {
+          fill: '#336699',
+          states: { selected: { stroke: '#ffff00' } }
+        }
+      }
+    },
+    rainfall: { regions: { fill: '#44aa88' } }
+  }
+}
+```
+
+Normal attributes resolve global defaults → global identity → layer defaults → layer identity. A non-normal state then applies the selected default (when selected), followed by global, global-identity, layer and layer-identity state attributes. Omitted fields inherit; explicit zero opacity or stroke width remains zero. Base-source lookup has no layer ID; area lookup uses the original prepared area-layer ID. Insets retain the same distinction. Existing global options keep their previous behavior when scoped options are absent. Unmatched style IDs remain inert configuration and never create features or layers.
+
+The same resolved attributes drive initial SVG, live selected/hover/inactive updates and SVG-based exports. Export captures selection, rather than transient hover. The shared budget is 100,000 configured identity/default styles and 1,024 area-layer scopes. Inputs are copied without freezing callers; nested getters, unsafe colors, invalid states or excess budgets reject an update before changing the accepted frame. `resolveRegionStyle` accepts an optional sixth `layerId` argument for framework adapters. This presentation lookup does not change measurements, scalar domains, geographic bounds, source coordinates or geometric picking tolerances.
+
 `appearance.credits` enables optional source credits, custom text/HTTP(S) link and font size. Disabling it does not hide raster-provider attribution. Original source attribution also remains in the exported description. Credits use text nodes/escaped SVG; links cannot execute scripts.
 
 `resolveMapAppearance` returns an immutable validated model without freezing caller metadata. `resolveRegionStyle` exposes effective attributes for each geometry/state. Updates with invalid colors, dimensions, fonts, links or styles return diagnostics before replacing the current frame.
