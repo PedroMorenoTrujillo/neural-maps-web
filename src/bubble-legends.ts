@@ -91,9 +91,9 @@ export function getBubbleLegends(frame:MapFrame,options:BubbleLegendMapOptions={
       }
       if(isPreparedPointImage(description.symbol))cursor=wrap('La imagen conserva sus colores originales; la referencia representa tamaño.',padding,cursor,width-2*padding,3)+4;
       if(!description.ticks.length)cursor=wrap('Sin valores de referencia',padding,cursor,width-2*padding,2)+4;
-      if(description.negativePolicy==='absolute'&&description.negativeCount)cursor=wrap('Los valores negativos usan su magnitud.',padding,cursor,width-2*padding,3)+4;
+      if(description.negativePolicy==='absolute'&&description.negativeCount){const note=description.sizeThreshold===0&&description.sizeByAbsoluteValue?'Los valores negativos usan su magnitud.':description.sizeByAbsoluteValue?'Tamaño: distancia al umbral '+number(description.sizeThreshold)+'.':'Tamaño: distancia con signo al umbral '+number(description.sizeThreshold)+'.';cursor=wrap(note,padding,cursor,width-2*padding,3)+4;}
       if(description.missingCount)cursor=wrap('Sin medición en origen: '+description.missingCount,padding,cursor,width-2*padding,2)+4;
-      if(description.hiddenNegativeCount)cursor=wrap('Negativos ocultos en origen: '+description.hiddenNegativeCount,padding,cursor,width-2*padding,2)+4;
+      if(description.hiddenNegativeCount)cursor=wrap((description.sizeThreshold===0?'Negativos ocultos en origen: ':'Valores ocultos bajo el umbral: ')+description.hiddenNegativeCount,padding,cursor,width-2*padding,2)+4;
       if(description.styledPointCount)cursor=wrap('Referencia de tamaño; los estilos individuales se conservan.',padding,cursor,width-2*padding,3)+4;
       if(clustered)cursor=wrap('Tamaño de puntos originales; los grupos usan otra escala.',padding,cursor,width-2*padding,3)+4;
     }catch(error){return invalid(error instanceof Error?error.message:'Bubble legend formatter failed.');}
