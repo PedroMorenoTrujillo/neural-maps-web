@@ -30,6 +30,12 @@ const ruleKey=(rule:MapColorLegendRule|false|undefined)=>rule===false?false:rule
 function configurationKey(options:MapOptions):string|undefined{
   try{const config=options.colorLegend===false?undefined:options.colorLegend,scale=mapColorScale(options);return JSON.stringify([options.showLegend,options.colorLegend===false,functionKey(options.formatValue),config&&[config.orientation,config.position,config.width,config.length,config.fontSize,config.maxLegends,config.background,config.textColor,config.borderColor,ruleKey(config),ruleKey(config.regions),Object.entries(config.layers??{}).map(([id,rule])=>[id,ruleKey(rule)])],scale.type,scale.reversed,scale.missingColor,scale.domain,scale.colors,scale.stops?.map(stop=>[stop.offset,stop.color]),scale.classes?.map(entry=>[entry.from,entry.to,entry.name,entry.color])]);}catch{return;}
 }
+// Prepared numeric layer scales are immutable and shared across cameras/insets. Retain only a bounded descriptor cache per scale.
+const descriptions=new WeakMap<ColorScale,Map<string,ReturnType<typeof describeColorScale>>>();
+function describeSource(scale:ColorScale,domain:readonly [number,number]|undefined,rule:MapColorLegendRule){
+  const key=JSON.stringify([domain,rule.tickCount,rule.tickValues]),entries=descriptions.get(scale)??new Map<string,ReturnType<typeof describeColorScale>>(),prior=entries.get(key);if(prior)return prior;
+  const result=describeColorScale(scale,domain??[],{tickCount:rule.tickCount,tickValues:rule.tickValues});entries.set(key,result);if(entries.size>4)entries.delete(entries.keys().next().value!);descriptions.set(scale,entries);return result;
+}
 const empty=(fontSize=11,textColor='#334155',borderColor='#dbe2ed',fontFamily='Inter,system-ui,sans-serif'):MapColorLegendScene=>Object.freeze({panels:Object.freeze([]),width:0,height:0,hiddenCount:0,fontSize,fontFamily,textColor,borderColor});
 /** One bounded legend model per visible scalar layer, with no geographic-vertex traversal. */
 export function getColorLegends(frame:MapFrame,options:MapOptions={}):MapResult<MapColorLegendScene>{
@@ -42,9 +48,11 @@ export function getColorLegends(frame:MapFrame,options:MapOptions={}):MapResult<
   sources.push({context:Object.freeze({kind:'map',layerId:undefined,name:'Valores'}),scale:mapColorScale(options),domain:frame.colorDomain,present:frame.baseFeatures.some(feature=>feature.availability!=='absent')});
   for(const layer of frame.areaLayers){const source=options.areaLayers?.find(source=>source.id===layer.id);if(source)sources.push({context:Object.freeze({kind:'area',layerId:layer.id,name:layer.name}),scale:source.colorScale,domain:layer.colorDomain,present:source.values.length>0});}
   for(const layer of frame.tileLayers){const source=options.tileLayers?.find(source=>source.id===layer.id);if(source)sources.push({context:Object.freeze({kind:'tile',layerId:layer.id,name:layer.name}),scale:source.colorScale,domain:layer.colorDomain,present:source.data.length>0});}
+  for(const layer of frame.pointLayers)if(layer.colorScale)sources.push({context:Object.freeze({kind:layer.type,layerId:layer.id,name:layer.name}),scale:layer.colorScale,domain:layer.colorDomain,present:layer.colorSourceCount>0});
+  for(const layer of frame.routeLayers)if(layer.colorScale)sources.push({context:Object.freeze({kind:'route',layerId:layer.id,name:layer.name}),scale:layer.colorScale,domain:layer.colorDomain,present:layer.colorSourceCount>0});
   for(const source of sources){
     if(!source.present)continue;const override=source.context.kind==='map'?root.regions:root.layers?.[source.context.layerId!];if(override===false)continue;const rule:MapColorLegendRule={...root,...override};if(rule.enabled===false)continue;total++;if(panels.length>=(root.maxLegends??8))continue;
-    const described=describeColorScale(source.scale,source.domain??[],{tickCount:rule.tickCount,tickValues:rule.tickValues});if(described.status==='invalid')return described;const description=described.value;
+    const described=describeSource(source.scale,source.domain,rule);if(described.status==='invalid')return described;const description=described.value;
     const texts:ColorLegendText[]=[],rects:ColorLegendRect[]=[],lines:ColorLegendLine[]=[],title=rule.title??source.context.name;
     function text(value:string,x:number,baseline:number,anchor:ColorLegendText['anchor']='start',bold=false){texts.push(Object.freeze({x,y:baseline,text:value,anchor,bold}));}
     function wrap(value:string,x:number,top:number,maxWidth:number,maxLines=8):number{

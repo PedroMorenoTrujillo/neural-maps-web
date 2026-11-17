@@ -13,6 +13,7 @@ El inventario compara comportamientos. Neural mantiene sus propios modelos, moto
 | Mapas con territorios en recuadros | `insets`, `setInsetView`, `setInsetCamera` |
 | Mostrar todas las áreas / filtros | `regionVisibility` con modos `all` y `matched`, whitelist y exclusiones |
 | Mappoint / mapbubble | `preparePointLayer`, `prepareRegionBubbleLayer`, parches por ID |
+| Tamaño y color independientes | `colorValue`, `colorKey`, `colorScale`, leyendas por capa de puntos/burbujas/rutas |
 | Mapline / flowmap | `prepareRouteLayer`, `prepareFlowLayer`, `rebindFlowLayer` |
 | Geoheatmap / tilemap | `prepareGeoHeatmapLayer`, `prepareTileLayer`, `prepareHeatmapLayerGrid`, `createHeatmapOverlay` |
 | Fondos tiledwebmap | `prepareRasterLayer`, `prepareProviderRasterLayer` |
@@ -27,6 +28,7 @@ El inventario compara comportamientos. Neural mantiene sus propios modelos, moto
 | Selección múltiple | `createMapSelection` con selección nativa explícitamente controlada |
 | Eventos de integración | `onEvent`, `subscribe`, callbacks de dominio |
 | Temas y estilos | `theme`, `appearance`, estilos/estados por entidad y patrones |
+| Tracking y cursor por capa | `interaction`, políticas compartidas de entrada para selección, accesibilidad y edición |
 | Accesibilidad | `createMapAccessibility`, explorador virtual y tabla original paginada |
 | Sonificación | `createSonification`, navegación por eventos/IDs, earcons y voz opcional reservada |
 | Exportación | SVG, imágenes, PDF raster, datos tabulares, MIDI/WAV, impresión y fullscreen |
@@ -35,6 +37,7 @@ El inventario compara comportamientos. Neural mantiene sus propios modelos, moto
 | Puntos WebGL2 opcionales | `pointRenderer: 'webgl'`, fallback independiente a Canvas2D/SVG por vista |
 | Carga CSV / hojas publicadas / en vivo | `readMapCsv`, `createPublicSheetSource`, `createDataLoader` |
 | Catálogo y recursos | `verifiedMapCatalog`, `createMapCatalogLoader`, política explícita de cachés |
+| Topología e integridad | Guard acotado al preparar y `getMapTopologyReport`; incertidumbres explícitas y bordes de fuente separados de cortes de proyección |
 
 Las operaciones de preparación y montaje devuelven resultados tipados. Una entrada inválida se revisa antes de reemplazar la escena aceptada. Las mediciones no asociadas, valores ausentes y entidades ocultas permanecen disponibles para inspección/exportación.
 

@@ -5,7 +5,8 @@ import {prepareMap,planMap,withMapCamera,preparePointLayer,hitTestPoint,hitTestM
 import {createMap,renderMapSvg} from '../dist/index.js';
 import {paintPointCanvas} from '../dist/canvas.js';
 const source={title:'Fixture',url:'https://example.org',version:'1',license:'Test',attribution:'Fixture'};
-const input={type:'FeatureCollection',features:[{type:'Feature',id:'land',properties:{name:'Land'},geometry:{type:'Polygon',coordinates:[[[-170,-80],[170,-80],[170,80],[-170,80],[-170,-80]],[[-3,-3],[-3,3],[3,3],[3,-3],[-3,-3]]]}}]};
+// Explicit world-width exterior: ±170 follows the short seam and cannot contain a Greenwich hole.
+const input={type:'FeatureCollection',features:[{type:'Feature',id:'land',properties:{name:'Land'},geometry:{type:'Polygon',coordinates:[[[-180,-80],[180,-80],[180,80],[-180,80],[-180,-80]],[[-3,-3],[-3,3],[3,3],[3,-3],[-3,-3]]]}}]};
 const data=prepareMap(input,{source}).value;
 const unwrap=result=>{assert.equal(result.status,'ok',result.diagnostic?.message);return result.value;};
 const plan=options=>unwrap(planMap(data,{width:800,height:460,projection:'equirectangular',...options}));

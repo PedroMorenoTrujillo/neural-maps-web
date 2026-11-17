@@ -70,6 +70,7 @@ export function resolveRegionStyle(feature:Pick<MapRegion,'id'|'color'>,appearan
   return Object.freeze({fill:style.fill??feature.color,stroke:style.stroke??fallback?.stroke??(geometry==='line'?feature.color:geometry==='point'?'none':appearance.regionStroke),strokeWidth:style.strokeWidth??fallback?.strokeWidth??(geometry==='line'?1.5:geometry==='point'?0:.65),opacity:style.opacity??1,dash:style.dash??fallback?.dash??emptyDash,state});
 }
 export function applyRegionStyle(node:SVGElement,style:ResolvedRegionStyle,geometry:MapRegionGeometry,fill=style.fill,stroke=style.stroke):void{
+  if(node.hasAttribute('data-region-fill'))stroke='none';if(node.hasAttribute('data-region-boundary'))fill='none';
   node.classList.add('nm-region','nm-region-'+geometry);node.setAttribute('data-region-geometry',geometry);node.setAttribute('data-region-state',style.state);node.setAttribute('fill',geometry==='line'?'none':fill);node.setAttribute('stroke',stroke);node.setAttribute('stroke-width',String(style.strokeWidth));node.setAttribute('opacity',String(style.opacity));if(style.dash.length)node.setAttribute('stroke-dasharray',style.dash.join(' '));else node.removeAttribute('stroke-dasharray');if(style.state==='selected')node.setAttribute('data-selected','true');else node.removeAttribute('data-selected');
 }
 export function mapCreditItems(frame:MapFrame,appearance=getFrameMapAppearance(frame)):readonly Readonly<{text:string;href:string|undefined}>[]{

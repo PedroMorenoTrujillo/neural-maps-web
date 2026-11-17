@@ -32,13 +32,14 @@ function sourceOption(value:unknown):MapDataExportSource{const input=record(valu
 const column=(key:string,label:string,type:MapDataColumn['type']='string',nullable=false,format?:'json'):MapDataColumn=>Object.freeze({key,label,type,nullable,...(format?{format}:{})});
 const prefix=Object.freeze([column('layer_id','Capa'),column('layer_name','Nombre de capa'),column('layer_visible','Capa habilitada','boolean')]);
 const common=Object.freeze([column('id','Identificador de origen'),column('name','Nombre','string',true),column('value','Valor','number',true),column('availability','Disponibilidad'),column('record_type','Tipo de fila')]);
+const secondaryColor=Object.freeze([column('color_value','Valor de color','number',true),column('color_availability','Disponibilidad del valor de color')]);
 const geography=Object.freeze([column('matched','Coincide con la fuente','boolean'),column('geometry_type','Geometría','string',true)]);
 function columnsFor(source:MapDataExportSource):readonly MapDataColumn[]{
   if(source.type==='map')return Object.freeze([...common,...geography]);
   if(source.type==='areas')return Object.freeze([...prefix,...common,...geography,column('longitude','Longitud original','number',true),column('latitude','Latitud original','number',true)]);
-  if(source.type==='points')return Object.freeze([...prefix,...common,column('longitude','Longitud original','number',true),column('latitude','Latitud original','number',true),column('position_available','Posición disponible','boolean'),column('source_feature_id','Identificador geográfico asociado','string',true)]);
+  if(source.type==='points')return Object.freeze([...prefix,...common,column('longitude','Longitud original','number',true),column('latitude','Latitud original','number',true),column('position_available','Posición disponible','boolean'),column('source_feature_id','Identificador geográfico asociado','string',true),...secondaryColor]);
   if(source.type==='tiles')return Object.freeze([...prefix,...common,column('x','Columna de rejilla','number'),column('y','Fila de rejilla','number')]);
-  return Object.freeze([...prefix,...common,column('coordinates','Coordenadas originales (JSON)','string',false,'json')]);
+  return Object.freeze([...prefix,...common,column('coordinates','Coordenadas originales (JSON)','string',false,'json'),...secondaryColor]);
 }
 const availability=(value:unknown)=>value===undefined?'absent':value===null?'null':'value';
 const normalized=(value:number|null|undefined)=>value===undefined?null:value;
@@ -60,11 +61,11 @@ export function buildMapDataTable(map:MapController,options:MapDataExportOptions
     for(const selected of layers){const lead:readonly MapDataCell[]=[selected.id,selected.name,!hidden.has(selected.id)];
       if(source.type==='points'){
         const layer=selected as PreparedPointLayer;reserve(layer.regionData?.length??layer.points.length);
-        if(layer.regionData){const points=new Map(layer.points.map(point=>[point.id,point]));for(const record of layer.regionData){const id=record.id??record.featureId,point=points.get(id),present=getPreparedPointAvailability(layer,id)??availability(record.value);add([...lead,id,point?.name??null,present==='absent'?null:record.value,present,'region-bubble',point?.coordinate[0]??null,point?.coordinate[1]??null,!!point,record.featureId]);}}
-        else for(const point of layer.points){const present=getPreparedPointAvailability(layer,point.id)??availability(point.value);add([...lead,point.id,point.name??point.id,present==='absent'?null:normalized(point.value),present,layer.type,point.coordinate[0],point.coordinate[1],true,null]);}
+        if(layer.regionData){const points=new Map(layer.points.map(point=>[point.id,point]));for(const record of layer.regionData){const id=record.id??record.featureId,point=points.get(id),present=getPreparedPointAvailability(layer,id)??availability(record.value);add([...lead,id,point?.name??null,present==='absent'?null:record.value,present,'region-bubble',point?.coordinate[0]??null,point?.coordinate[1]??null,!!point,record.featureId,normalized(record.colorValue),availability(record.colorValue)]);}}
+        else for(const point of layer.points){const present=getPreparedPointAvailability(layer,point.id)??availability(point.value);add([...lead,point.id,point.name??point.id,present==='absent'?null:normalized(point.value),present,layer.type,point.coordinate[0],point.coordinate[1],true,null,normalized(point.colorValue),availability(point.colorValue)]);}
       }else if(source.type==='areas'){const layer=selected as PreparedAreaLayer,cells=layer.cellData?new Map(layer.cellData.map(cell=>[cell.id,cell.coordinate])):undefined;geoRows(layer.map.features,layer.values,lead,layer.kind,cells);}
       else if(source.type==='tiles'){const layer=selected as PreparedTileLayer;reserve(layer.data.length);for(const tile of layer.data)add([...lead,tile.id,tile.name??tile.id,tile.value,availability(tile.value),'tile',tile.x,tile.y]);}
-      else{const layer=selected as PreparedRouteLayer;reserve(layer.routes.length);for(const route of layer.routes){const present=getPreparedRouteAvailability(layer,route.id)??availability(route.value);add([...lead,route.id,route.name??route.id,present==='absent'?null:normalized(route.value),present,layer.type,routeCoordinates(route.coordinates,limits.characters-characters)]);}}
+      else{const layer=selected as PreparedRouteLayer;reserve(layer.routes.length);for(const route of layer.routes){const present=getPreparedRouteAvailability(layer,route.id)??availability(route.value);add([...lead,route.id,route.name??route.id,present==='absent'?null:normalized(route.value),present,layer.type,routeCoordinates(route.coordinates,limits.characters-characters),normalized(route.colorValue),availability(route.colorValue)]);}}
     }
   }
   return Object.freeze({schema:'neural-map-table/1',title,source,columns,rows:Object.freeze(rows),rowCount:rows.length,unmatchedCount});

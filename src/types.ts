@@ -36,7 +36,7 @@ export interface MapTooltipOptions {
   readonly onError?:(diagnostic:import('@neural-maps/core').MapDiagnostic)=>void;
 }
 export interface RasterTileEvent {readonly layerId:string;readonly tile:RasterTile;readonly status:'loaded'|'error';}
-export interface MapColorLegendContext {readonly kind:'map'|'area'|'tile';readonly layerId:string|undefined;readonly name:string;}
+export interface MapColorLegendContext {readonly kind:'map'|'area'|'tile'|'point'|'bubble'|'route';readonly layerId:string|undefined;readonly name:string;}
 export interface MapColorLegendRule {
   readonly enabled?:boolean;readonly title?:string;readonly tickCount?:number;readonly tickValues?:readonly number[];
   readonly formatValue?:(value:number,context:MapColorLegendContext)=>string;
