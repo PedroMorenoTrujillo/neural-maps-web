@@ -85,6 +85,7 @@ export interface PlannedAnnotation {
 }
 export interface MapAnnotationScene {readonly items:readonly PlannedAnnotation[];readonly totalCount:number;readonly hiddenCount:number;readonly unresolved:readonly Readonly<{layerId:string;id:string;reason:'anchor-unavailable'|'mixed-views'}>[];}
 export interface MapOptions {
+  readonly interaction?:import('./interaction.js').MapInteractionOptions;
   readonly theme?:import('./appearance.js').MapThemeName|import('./appearance.js').MapTheme;
   readonly appearance?:import('./appearance.js').MapAppearanceOptions;
   readonly regionVisibility?:import('@neural-maps/core').RegionVisibilityOptions;

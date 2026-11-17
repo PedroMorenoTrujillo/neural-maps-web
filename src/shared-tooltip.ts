@@ -1,4 +1,6 @@
 import {queryMapItems,pixelToSourceCoordinate} from '@neural-maps/core';
+import {queryInteractionItems} from './interaction.js';
+import type {MapInteractionOptions} from './interaction.js';
 import type {MapFrame,MapQueryItem,MapQueryOptions,MapQueryResult,MapResult,Position,SourceMetadata,XY} from '@neural-maps/core';
 
 export interface MapSharedTooltipContext extends Omit<MapQueryResult,'coordinateSpace'> {
@@ -15,7 +17,10 @@ export interface MapSharedTooltipContext extends Omit<MapQueryResult,'coordinate
 /** A bounded topmost-view query. Items retain their original values, availability and source identities. */
 export function querySharedTooltip(frame:MapFrame,x:number,y:number,options:MapQueryOptions={}):MapResult<MapSharedTooltipContext>{
  const queried=queryMapItems(frame,x,y,options);if(queried.status==='invalid')return queried;
- const result=queried.value,primary=result.items[0],space=primary?.coordinateSpace??result.coordinateSpace;
+ return sharedContext(frame,x,y,options,queried.value);
+}
+function sharedContext(frame:MapFrame,x:number,y:number,options:MapQueryOptions,result:MapQueryResult):MapResult<MapSharedTooltipContext>{
+ const primary=result.items[0],space=primary?.coordinateSpace??result.coordinateSpace;
  const coordinate=space==='grid'?primary?.sourceCoordinate:result.viewId?pixelToSourceCoordinate(frame,x,y,result.viewId):undefined;
  const sourceCoordinate=coordinate?Object.freeze([...coordinate]) as Position:undefined;
  return Object.freeze({status:'ok',value:Object.freeze({...result,primary,pixel:Object.freeze({x,y}),source:frame.source,coordinateSpace:space,sourceCoordinate,coordinate:space==='geographic'?sourceCoordinate:undefined,limit:options.maxItems??16})});
@@ -23,6 +28,6 @@ export function querySharedTooltip(frame:MapFrame,x:number,y:number,options:MapQ
 
 /** One entry per tooltip owner; no frame/global point-list materialization or unbounded position cache. */
 export function sharedTooltipQuery(){
- let previous:Readonly<{frame:MapFrame;x:number;y:number;options:MapQueryOptions;result:MapResult<MapSharedTooltipContext>}>|undefined;
- return {clear(){previous=undefined;},query(frame:MapFrame,x:number,y:number,options:MapQueryOptions){if(previous?.frame===frame&&previous.x===x&&previous.y===y&&previous.options===options)return previous.result;const result=querySharedTooltip(frame,x,y,options);previous={frame,x,y,options,result};return result;}};
+ let previous:Readonly<{frame:MapFrame;x:number;y:number;options:MapQueryOptions;interaction:MapInteractionOptions|undefined;result:MapResult<MapSharedTooltipContext>}>|undefined;
+ return {clear(){previous=undefined;},query(frame:MapFrame,x:number,y:number,options:MapQueryOptions,interaction?:MapInteractionOptions){if(previous?.frame===frame&&previous.x===x&&previous.y===y&&previous.options===options&&previous.interaction===interaction)return previous.result;const query=interaction===undefined?undefined:queryInteractionItems(frame,x,y,options,interaction,'tooltip'),result=query===undefined?querySharedTooltip(frame,x,y,options):query.status==='invalid'?query:sharedContext(frame,x,y,options,query.value);previous={frame,x,y,options,interaction,result};return result;}};
 }

@@ -5,6 +5,7 @@ import {planMapPatterns,getFrameMapPatterns,getFramePatternFill,prepareMapPatter
 import type {MapPatternContext} from './patterns.js';
 import {getMapLabels,validateLabels} from './labels.js';
 import {validateTooltip} from './tooltip.js';
+import {validateMapInteraction} from './interaction.js';
 import {escapeXml} from './xml.js';
 export {escapeXml} from './xml.js';
 import {getColorLegends,validateColorLegend,mapColorScale} from './color-legends.js';
@@ -26,6 +27,7 @@ export function planWebMap(data:PreparedMap,options:MapOptions={},width=800):Map
   const colorLegend=validateColorLegend(options);if(colorLegend.status==='invalid')return colorLegend;
   const labelOptions=validateLabels(options);if(labelOptions.status==='invalid')return labelOptions;
   const tooltipOptions=validateTooltip(options);if(tooltipOptions.status==='invalid')return tooltipOptions;
+  const interaction=validateMapInteraction(options);if(interaction.status==='invalid')return interaction;
   if(options.touchInteraction!==undefined&&!['map','page'].includes(options.touchInteraction))return {status:'invalid',diagnostic:{code:'INVALID_TOUCH_MODE',message:'Touch interaction must be map or page.',path:'options.touchInteraction'}};
   if(options.pointRenderer!==undefined&&!['svg','canvas','webgl','auto'].includes(options.pointRenderer))return {status:'invalid',diagnostic:{code:'INVALID_RENDERER',message:'Expected svg, canvas, webgl or auto.',path:'options.pointRenderer'}};
   if(options.onPointRendererFallback!==undefined&&typeof options.onPointRendererFallback!=='function')return {status:'invalid',diagnostic:{code:'INVALID_RENDERER_CALLBACK',message:'Expected a renderer fallback callback.',path:'options.onPointRendererFallback'}};

@@ -2,16 +2,17 @@ import type {MapDiagnostic,MapFrame,MapQueryOptions,MapResult,XY} from '@neural-
 import type {MapItemContext,MapOptions,TooltipContent} from './types.js';
 import {getFrameMapAppearance} from './appearance.js';
 import {sharedTooltipQuery} from './shared-tooltip.js';
+import {mapInteractionRule} from './interaction.js';
 const invalid=(message:string):MapResult<never>=>({status:'invalid',diagnostic:{code:'INVALID_TOOLTIP_OPTIONS',message,path:'options.tooltip'}});
 const emptyShared:MapQueryOptions=Object.freeze({});
 const queryKinds=new Set(['region','area','tile','point','bubble','cluster','route','marker']);
 function validShared(value:unknown):boolean{
  if(value===undefined||typeof value==='boolean')return true;if(!value||typeof value!=='object'||Array.isArray(value))return false;
- const o=value as Record<string,unknown>;if(Object.getPrototypeOf(o)!==Object.prototype&&Object.getPrototypeOf(o)!==null||Object.keys(o).some(key=>!('value' in Object.getOwnPropertyDescriptor(o,key)!)))return false;if(Object.keys(o).some(key=>!['kinds','layers','tolerance','maxItems'].includes(key)))return false;
+ const o=value as Record<string,unknown>;if(Object.getPrototypeOf(o)!==Object.prototype&&Object.getPrototypeOf(o)!==null||Object.keys(o).some(key=>!('value' in Object.getOwnPropertyDescriptor(o,key)!)))return false;if(Object.keys(o).some(key=>!['kinds','layers','excludeLayers','tolerance','maxItems'].includes(key)))return false;
  if(o.tolerance!==undefined&&(typeof o.tolerance!=='number'||!Number.isFinite(o.tolerance)||o.tolerance<0||o.tolerance>128)||o.maxItems!==undefined&&(typeof o.maxItems!=='number'||!Number.isInteger(o.maxItems)||o.maxItems<1||o.maxItems>256))return false;
  const dense=(list:unknown[]):boolean=>{for(let i=0;i<list.length;i++){const descriptor=Object.getOwnPropertyDescriptor(list,String(i));if(!descriptor||!('value' in descriptor))return false;}return true;};
  if(o.kinds!==undefined&&(!Array.isArray(o.kinds)||o.kinds.length>8||!dense(o.kinds)||new Set(o.kinds).size!==o.kinds.length||o.kinds.some(kind=>!queryKinds.has(kind))))return false;
- if(o.layers!==undefined&&(!Array.isArray(o.layers)||o.layers.length>1000||!dense(o.layers)||new Set(o.layers).size!==o.layers.length||o.layers.some(layer=>typeof layer!=='string'||!layer.trim()||layer.length>2048)))return false;return true;
+ for(const key of ['layers','excludeLayers']){const list=o[key];if(list!==undefined&&(!Array.isArray(list)||list.length>1000||!dense(list)||new Set(list).size!==list.length||list.some(layer=>typeof layer!=='string'||!layer.trim()||layer.length>2048)))return false;}return true;
 }
 export function validateTooltip(options:MapOptions):MapResult<true>{
   const value=options.tooltip;if(value===undefined)return {status:'ok',value:true};if(!value||typeof value!=='object'||Array.isArray(value))return invalid('Expected tooltip options.');
@@ -24,15 +25,15 @@ export function mapTooltip(element:HTMLElement,viewport:HTMLElement,frame:()=>Ma
   function hide(){element.style.display='none';element.removeAttribute('data-tooltip-truncated');element.removeAttribute('data-tooltip-count');shared.clear();detach();}
   function error(code:string,message:string){hide();if(!alive())return;const diagnostic:MapDiagnostic=Object.freeze({code,message,path:'options.tooltip'});try{options().tooltip?.onError?.(diagnostic);}catch{/* Tooltip observers cannot interrupt input events. */}}
   return {hide,show(context:MapItemContext|undefined,anchor:XY|undefined,pointer?:XY,target?:Element,sample?:XY){
-    const currentFrame=frame(),config=options().tooltip;if(!alive()||config?.enabled===false){hide();return;}
+    const currentFrame=frame(),config=options().tooltip,interaction=options().interaction;if(!alive()||config?.enabled===false||!mapInteractionRule(interaction).tooltip||!config?.shared&&context&&!mapInteractionRule(interaction,context).tooltip){hide();return;}
     const appearance=getFrameMapAppearance(currentFrame,options());element.style.background=appearance.tooltipBackground;element.style.color=appearance.tooltipText;element.style.fontFamily=appearance.fontFamily;
     let content:string|TooltipContent|null|false,sharedContext:import('./shared-tooltip.js').MapSharedTooltipContext|undefined;
     try{
-      if(config?.shared){const at=sample??anchor;if(!at){hide();return;}const result=shared.query(currentFrame,at.x,at.y,typeof config.shared==='object'?config.shared:emptyShared);if(result.status==='invalid'){error(result.diagnostic.code,result.diagnostic.message);return;}sharedContext=result.value;if(!sharedContext.items.length){hide();return;}
+      if(config?.shared){const at=sample??anchor;if(!at){hide();return;}const result=shared.query(currentFrame,at.x,at.y,typeof config.shared==='object'?config.shared:emptyShared,interaction);if(result.status==='invalid'){error(result.diagnostic.code,result.diagnostic.message);return;}sharedContext=result.value;if(!sharedContext.items.length){hide();return;}
         content=config.sharedFormatter?config.sharedFormatter(sharedContext):{title:sharedContext.primary?.name,lines:[...sharedContext.items.map(item=>item.layerName+' · '+item.name+': '+(item.availability==='absent'?'Sin valor':item.availability==='null'?'Sin datos (null)':formatNumber(item.value))),...(sharedContext.truncated?['Hay más elementos. Aumenta tooltip.shared.maxItems para consultarlos.']:[])]};
       }else{if(!context){hide();return;}content=config?.formatter?config.formatter(context):context.name+' · '+formatNumber(context.value);}
     }catch{error('TOOLTIP_FORMATTER_FAILED','The tooltip formatter failed.');return;}
-    if(!alive()||frame()!==currentFrame||options().tooltip!==config){hide();return;}
+    if(!alive()||frame()!==currentFrame||options().tooltip!==config||options().interaction!==interaction){hide();return;}
     if(content===null||content===false){hide();return;}const document=element.ownerDocument;
     try{
       if(typeof content==='string'){if(content.length>(sharedContext?65536:16000)){error('TOOLTIP_CONTENT_BUDGET','The tooltip text exceeds its character budget.');return;}element.textContent=content;}
@@ -41,7 +42,7 @@ export function mapTooltip(element:HTMLElement,viewport:HTMLElement,frame:()=>Ma
         element.replaceChildren();if(content.title!==undefined){const title=document.createElement('strong');title.textContent=content.title;title.style.display='block';element.append(title);}for(const line of content.lines){const row=document.createElement('div');row.textContent=line;element.append(row);}
       }else{error('INVALID_TOOLTIP_CONTENT','Expected bounded plain text or structured text.');return;}
     }catch{error('INVALID_TOOLTIP_CONTENT','Unable to read tooltip content.');return;}
-    if(!alive()||frame()!==currentFrame||options().tooltip!==config){hide();return;}
+    if(!alive()||frame()!==currentFrame||options().tooltip!==config||options().interaction!==interaction){hide();return;}
     if(sharedContext){element.setAttribute('data-tooltip-count',String(sharedContext.items.length));element.setAttribute('data-tooltip-truncated',String(sharedContext.truncated));}else{element.removeAttribute('data-tooltip-count');element.removeAttribute('data-tooltip-truncated');}
     if(owner!==target)detach();owner=target;if(owner){const ids=new Set((owner.getAttribute('aria-describedby')??'').split(/\s+/).filter(Boolean));ids.add(element.id);owner.setAttribute('aria-describedby',[...ids].join(' '));}
     const box=viewport.getBoundingClientRect(),drawing=bounds(),width=box.width||drawing.width||frame().width,height=box.height||drawing.height||frame().height,gap=config?.offset??12;
