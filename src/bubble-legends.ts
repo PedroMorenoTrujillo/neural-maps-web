@@ -63,7 +63,7 @@ export function getBubbleLegends(frame:MapFrame,options:BubbleLegendMapOptions={
   const sources=(options.pointLayers??[]).flatMap(layer=>layer.type!=='bubble'||!frame.layers.some(planned=>planned.id===layer.id&&planned.visible)?[]:views.flatMap(view=>{const planned=view.frame.pointLayers.find(planned=>planned.id===layer.id);return !planned||planned.totalCount===0&&(view.id!=='main'||layer.points.length>0)?[]:[{layer,view,planned}];}));
   for(const {layer,view,planned} of sources){
     const override=root.layers?.[layer.id];if(override===false)continue;const rule={...root,...override};if(rule.enabled===false)continue;total++;if(panels.length>=(root.maxLegends??8))continue;
-    const described=describeBubbleScale(layer,{tickCount:rule.tickCount,tickValues:rule.tickValues});if(described.status==='invalid')return described;
+    const described=describeBubbleScale(layer,{tickCount:rule.tickCount,tickValues:rule.tickValues,width:view.frame.width,height:view.frame.height});if(described.status==='invalid')return described;
     const description=described.value,context=Object.freeze({layerId:layer.id,name:layer.name,viewId:view.id,viewName:view.name}),title=rule.title??(view.id==='main'?layer.name:layer.name+' · '+view.name),maxRadius=Math.max(0,...description.ticks.map(tick=>tick.radius*view.scale)),padding=Math.max(10,description.strokeWidth*view.scale/2+1),width=Math.ceil(Math.max(root.width??240,2*maxRadius+2*padding+gap+fontSize*8)),texts:BubbleLegendText[]=[],glyphs:BubbleLegendGlyph[]=[];
     const clustered=planned.clustered;
     function text(value:string,x:number,baseline:number,anchor:BubbleLegendText['anchor']='start',bold=false){texts.push(Object.freeze({x,y:baseline,text:value,anchor,bold}));}
