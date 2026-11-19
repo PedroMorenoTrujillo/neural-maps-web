@@ -14,10 +14,13 @@ export interface MapRegionLayerAppearance {
   readonly regionStyles?:Readonly<Record<string,MapRegionAppearance>>;
 }
 export interface MapCreditOptions {readonly enabled?:boolean;readonly text?:string;readonly href?:string;readonly fontSize?:number;}
+/** Optional outline around the hovered or keyboard-focused point glyph. */
+export interface MapPointHoverOptions {readonly stroke?:string;readonly strokeWidth?:number;readonly padding?:number;}
 export interface MapAppearanceOptions {
   readonly background?:string;readonly border?:Readonly<{color?:string;width?:number;radius?:number}>;
   /** Geographic fitting padding in logical view units; omitted retains Core's default. */
   readonly spacing?:number;readonly credits?:MapCreditOptions|false;
+  readonly pointHover?:MapPointHoverOptions|false;
   readonly regions?:MapRegionAppearance;readonly regionStyles?:Readonly<Record<string,MapRegionAppearance>>;
   /** Scoped overrides distinguish the base source from area layers sharing the same feature IDs. */
   readonly source?:MapRegionLayerAppearance;
@@ -29,6 +32,7 @@ export interface ResolvedMapAppearance {
   readonly accentColor:string;readonly selectionColor:string;readonly regionStroke:string;readonly tooltipBackground:string;readonly tooltipText:string;readonly contrastText:string;readonly fontFamily:string;
   readonly borderWidth:number;readonly borderRadius:number;readonly spacing:number|undefined;
   readonly credits:Readonly<{enabled:boolean;text:string|undefined;href:string|undefined;fontSize:number}>;
+  readonly pointHover:Readonly<Required<MapPointHoverOptions>>|undefined;
   readonly regions:MapRegionAppearance;readonly regionStyles:Readonly<Record<string,MapRegionAppearance>>;readonly hasHoverStates:boolean;readonly hasInactiveStates:boolean;
   readonly source:MapRegionLayerAppearance;readonly areaLayers:Readonly<Record<string,MapRegionLayerAppearance>>;
 }
@@ -72,7 +76,14 @@ export function resolveMapAppearance(options:MapAppearanceInput={}):MapResult<Re
   const regionStyles=styles(input.regionStyles,'appearance.regionStyles'),source=scoped(input.source,'appearance.source');let areaLayers=emptyLayers;
   if(input.areaLayers!==undefined){const raw=record(input.areaLayers,'appearance.areaLayers'),ids=Object.keys(raw);if(ids.length>1024)return fail('Area appearance count exceeds its 1,024-layer budget.','appearance.areaLayers');const output:Record<string,MapRegionLayerAppearance>=Object.create(null);for(const id of ids){if(!id.trim()||id.length>2048)return fail('Invalid area layer identity.','appearance.areaLayers');output[id]=scoped(raw[id],'appearance.areaLayers['+id+']');}areaLayers=Object.freeze(output);}
   const credit=input.credits===undefined||input.credits===false?undefined:record(input.credits,'appearance.credits');if(credit?.enabled!==undefined&&typeof credit.enabled!=='boolean')return fail('Expected a credit enabled flag.','appearance.credits.enabled');
-  const result:ResolvedMapAppearance=Object.freeze({background:input.background===undefined?palette.background:color(input.background,'appearance.background'),surface:palette.surface,borderColor:border.color===undefined?palette.border:color(border.color,'appearance.border.color'),textColor:palette.text,mutedTextColor:palette.mutedText,accentColor:palette.accent,selectionColor:palette.selection,regionStroke:palette.regionStroke,tooltipBackground:palette.tooltipBackground,tooltipText:palette.tooltipText,contrastText:palette.contrastText,fontFamily:palette.fontFamily,borderWidth:border.width===undefined?0:number(border.width,0,16,'appearance.border.width'),borderRadius:border.radius===undefined?12:number(border.radius,0,128,'appearance.border.radius'),spacing:input.spacing===undefined?undefined:number(input.spacing,0,512,'appearance.spacing'),credits:Object.freeze({enabled:credit!==undefined&&credit.enabled!==false,text:credit?.text===undefined?undefined:text(credit.text,'appearance.credits.text'),href:credit?.href===undefined?undefined:link(credit.href,'appearance.credits.href'),fontSize:credit?.fontSize===undefined?10:number(credit.fontSize,8,24,'appearance.credits.fontSize')}),regions,regionStyles,source,areaLayers,hasHoverStates,hasInactiveStates});
+  const hover=input.pointHover===undefined||input.pointHover===false?undefined:record(input.pointHover,'appearance.pointHover');
+  if(hover)for(const field of Object.keys(hover))if(!['stroke','strokeWidth','padding'].includes(field))return fail('Unknown point hover field.','appearance.pointHover.'+field);
+  const pointHover=hover&&Object.freeze({
+    stroke:hover.stroke===undefined?palette.selection:color(hover.stroke,'appearance.pointHover.stroke'),
+    strokeWidth:hover.strokeWidth===undefined?2:number(hover.strokeWidth,1,12,'appearance.pointHover.strokeWidth'),
+    padding:hover.padding===undefined?2:number(hover.padding,0,16,'appearance.pointHover.padding'),
+  });
+  const result:ResolvedMapAppearance=Object.freeze({background:input.background===undefined?palette.background:color(input.background,'appearance.background'),surface:palette.surface,borderColor:border.color===undefined?palette.border:color(border.color,'appearance.border.color'),textColor:palette.text,mutedTextColor:palette.mutedText,accentColor:palette.accent,selectionColor:palette.selection,regionStroke:palette.regionStroke,tooltipBackground:palette.tooltipBackground,tooltipText:palette.tooltipText,contrastText:palette.contrastText,fontFamily:palette.fontFamily,borderWidth:border.width===undefined?0:number(border.width,0,16,'appearance.border.width'),borderRadius:border.radius===undefined?12:number(border.radius,0,128,'appearance.border.radius'),spacing:input.spacing===undefined?undefined:number(input.spacing,0,512,'appearance.spacing'),credits:Object.freeze({enabled:credit!==undefined&&credit.enabled!==false,text:credit?.text===undefined?undefined:text(credit.text,'appearance.credits.text'),href:credit?.href===undefined?undefined:link(credit.href,'appearance.credits.href'),fontSize:credit?.fontSize===undefined?10:number(credit.fontSize,8,24,'appearance.credits.fontSize')}),regions,regionStyles,source,areaLayers,hasHoverStates,hasInactiveStates,pointHover});
   const key=JSON.stringify(result),owner=(supplied.appearance&&typeof supplied.appearance==='object'?supplied.appearance:theme&&typeof theme==='object'?theme:options) as object,named=supplied.appearance===undefined&&(theme===undefined||typeof theme==='string'),prior=named?namedAppearances.get(base):cachedInputs.get(owner)?.value;if(prior&&JSON.stringify(prior)===key)return {status:'ok',value:prior};if(named)namedAppearances.set(base,result);else cachedInputs.set(owner,{key,value:result});return {status:'ok',value:result};
 }catch(error){return {status:'invalid',diagnostic:error instanceof AppearanceError?{code:error.code,message:error.message,path:error.path}:{code:'INVALID_MAP_APPEARANCE',message:'Unable to read map appearance.',path:'appearance'}};}}
 export function bindMapAppearance(frame:MapFrame,appearance:ResolvedMapAppearance):void{frames.set(frame,appearance);for(const inset of frame.insets)frames.set(inset.frame,appearance);}

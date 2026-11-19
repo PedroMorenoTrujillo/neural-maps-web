@@ -1,6 +1,7 @@
+import {pointOutline} from './point-outline.js';
 import {getMapViewTargets} from './view-registry.js';
 import {mapInteractionRule} from './interaction.js';
-import {getBaseMapFeature,getMapPoint,getMapRoute,getMapView,getPreparedPoint,pointSymbolPath} from '@neural-maps/core';
+import {getBaseMapFeature,getMapPoint,getMapRoute,getMapView,getPreparedPoint,getPreparedPointAvailability,getPreparedRouteAvailability} from '@neural-maps/core';
 import type {MapFrame,MapRegion,MapResult,FlowBodyClip} from '@neural-maps/core';
 import type {MapController,MapItemContext,MapOptions,MapSnapshot} from './types.js';
 import {getMapAnnotations} from './annotations.js';
@@ -47,10 +48,17 @@ function contextRef(item:MapItemContext):MapSelectionRef{return reference({kind:
 function source(item:MapSelectionRef,frame:MapFrame,snapshot:MapSnapshot):Readonly<{name:string;value:number|null|undefined}>|undefined{
   if(item.kind==='region'){const feature=getBaseMapFeature(frame,item.id);return feature?{name:feature.name,value:feature.availability==='absent'?undefined:feature.value}:undefined;}
   if(item.kind==='marker'){const marker=index(snapshot.options.markers??snapshot,snapshot.options.markers??[],marker=>marker.id).get(item.id);return marker?{name:marker.name,value:marker.value}:undefined;}
-  if(item.kind==='point'||item.kind==='bubble'){const layer=snapshot.options.pointLayers?.find(layer=>layer.id===item.layerId);if(!layer||layer.type!==item.kind)return;const point=getPreparedPoint(layer,item.id);if(point)return {name:point.name??point.id,value:point.value};const row=layer.regionData?index(layer.regionData,layer.regionData,row=>row.id??row.featureId).get(item.id):undefined;return row?{name:row.featureId,value:row.value}:undefined;}
+  if(item.kind==='point'||item.kind==='bubble'){const layer=snapshot.options.pointLayers?.find(layer=>layer.id===item.layerId);if(!layer||layer.type!==item.kind)return;const point=getPreparedPoint(layer,item.id);if(point)return {name:point.name??point.id,value:getPreparedPointAvailability(layer,item.id)==='absent'?undefined:point.value};const row=layer.regionData?index(layer.regionData,layer.regionData,row=>row.id??row.featureId).get(item.id):undefined;return row?{name:row.featureId,value:row.value}:undefined;}
   if(item.kind==='area'){const layer=snapshot.options.areaLayers?.find(layer=>layer.id===item.layerId),feature=layer?index(layer.map,layer.map.features,feature=>feature.id).get(item.id):undefined;if(!layer||!feature)return;const value=index(layer.values,layer.values,row=>row.featureId).get(item.id)?.value;return {name:feature.name,value};}
   if(item.kind==='tile'){const layer=snapshot.options.tileLayers?.find(layer=>layer.id===item.layerId),tile=layer?index(layer,layer.data,tile=>tile.id).get(item.id):undefined;return tile?{name:tile.name??tile.id,value:tile.value}:undefined;}
-  if(item.kind==='route'){const layer=snapshot.options.routeLayers?.find(layer=>layer.id===item.layerId),route=layer?index(layer,layer.routes,route=>route.id).get(item.id):undefined;return route?{name:route.name??route.id,value:route.value}:undefined;}
+  if(item.kind==='route'){
+    const layer=snapshot.options.routeLayers?.find(layer=>layer.id===item.layerId);
+    if(!layer)return;
+    const route=index(layer,layer.routes,route=>route.id).get(item.id);
+    if(!route)return;
+    const availability=getPreparedRouteAvailability(layer,item.id);
+    return {name:route.name??route.id,value:availability==='absent'?undefined:route.value};
+  }
   if(item.kind==='annotation'){const layer=snapshot.options.annotationLayers?.find(layer=>layer.id===item.layerId),annotation=layer?index(layer,layer.annotations,annotation=>annotation.id).get(item.id):undefined;return annotation?{name:annotation.name,value:undefined}:undefined;}
   if(item.kind!=='cluster')return;const point=getMapPoint(frame,item.layerId,item.id,item.viewId??'main');return point&&point.count>1?{name:point.name,value:point.value}:undefined;
 }
@@ -85,7 +93,7 @@ export function createMapSelection(map:MapController,options:MapSelectionOptions
           if(item.kind==='region'){const feature=getBaseMapFeature(frame,item.id,view.id);if(feature)region(view,item,feature);}
           else if(item.kind==='area'){const layer=view.frame.areaLayers.find(layer=>layer.id===item.layerId),feature=layer?index(layer.features,layer.features,feature=>feature.id).get(item.id):undefined;if(feature)region(view,item,feature);}
           else if(item.kind==='tile'){const layer=view.frame.tileLayers.find(layer=>layer.id===item.layerId),tile=layer?index(layer.points,layer.points,tile=>tile.id).get(item.id):undefined;if(tile&&visible(view,tile.bounds,true))shape(view.base,item,'tile','path',{d:tile.path,'fill-rule':'evenodd'});}
-          else if(item.kind==='point'||item.kind==='bubble'||item.kind==='cluster'){if(item.kind==='cluster'&&(item.viewId??'main')!==view.id)continue;const point=getMapPoint(view.frame,item.layerId,item.id,'main');if(point&&point.radius>0&&visible(view,{left:point.x-point.radius-padding!,right:point.x+point.radius+padding!,top:point.y-point.radius-padding!,bottom:point.y+point.radius+padding!})&&(item.kind==='cluster'?point.count>1:point.count===1)){if(point.symbol==='circle')shape(view.pixel,item,'glyph','circle',{cx:String(point.x),cy:String(point.y),r:String(point.radius+padding!)});else shape(view.pixel,item,'glyph','path',{'fill-rule':'evenodd',d:pointSymbolPath(point.symbol,point.radius+padding!,point.rotation),transform:`translate(${point.x},${point.y})`});}}
+          else if(item.kind==='point'||item.kind==='bubble'||item.kind==='cluster'){if(item.kind==='cluster'&&(item.viewId??'main')!==view.id)continue;const point=getMapPoint(view.frame,item.layerId,item.id,'main');if(point&&point.radius>0&&visible(view,{left:point.x-point.radius-padding!,right:point.x+point.radius+padding!,top:point.y-point.radius-padding!,bottom:point.y+point.radius+padding!})&&(item.kind==='cluster'?point.count>1:point.count===1)){const outline=pointOutline(point,padding!);shape(view.pixel,item,'glyph',outline.tag,outline.attributes);}}
           else if(item.kind==='route'){
             const route=getMapRoute(view.frame,item.layerId,item.id,'main');
             if(route&&route.width>0&&route.opacity>0&&visible(view,route.bounds)){

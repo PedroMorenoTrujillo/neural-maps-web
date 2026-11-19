@@ -55,7 +55,7 @@ try{
  const {bundle,entryMode}=await tooltipBrowserSdk(directory);
  server=createServer((request,response)=>{if(request.url==='/'){response.setHeader('Content-Type','text/html');response.end(html);}else if(request.url==='/sdk.js'){response.setHeader('Content-Type','text/javascript');response.end(bundle);}else response.writeHead(404).end();});
  await new Promise((yes,no)=>{server.once('error',no);server.listen(0,'127.0.0.1',yes)});const origin='http://127.0.0.1:'+server.address().port;
- browser=await chromium.launch({headless:true,...(process.env.NEURAL_MAPS_CHROMIUM_PATH?{executablePath:process.env.NEURAL_MAPS_CHROMIUM_PATH}:{}),args:['--no-sandbox','--disable-dev-shm-usage']});
+ browser=await chromium.launch({headless:true,...(process.env.NEURAL_MAPS_CHROMIUM_PATH?{executablePath:process.env.NEURAL_MAPS_CHROMIUM_PATH}:{}),args:['--no-sandbox','--disable-dev-shm-usage','--enable-unsafe-swiftshader']});
  const observe=page=>{page.on('pageerror',error=>errors.push(error.message));page.on('request',request=>{if(/^https?:/.test(request.url())&&!request.url().startsWith(origin+'/'))external.push(request.url());});};
  const context=await browser.newContext({viewport:{width:1000,height:900}}),page=await context.newPage();observe(page);await page.goto(origin);await page.waitForFunction(()=>window.ready);await page.evaluate(()=>scrollTo(0,240));assert.equal(await page.evaluate(()=>scrollY),240);
  for(const view of ['main','inset']){
@@ -72,6 +72,30 @@ try{
   results.push({view,pointAnchored:true,pointerDelta:16,fixedCorners:4,scroll:true,focusEscapeAria:true});
  }
  await singleDesktop(page);
+ for(const renderer of ['svg','canvas','webgl']){
+  await page.mouse.move(5,5);
+  await page.evaluate(renderer=>{
+   enableSingle('zero',true);
+   ok(map.updateOptions({pointRenderer:renderer,appearance:{pointHover:{stroke:'#123456'}}}));
+   window.hoverFrame=map.getFrame();
+  },renderer);
+  for(const view of ['main','inset']){
+   await pointer(page,view);
+   const outline=page.locator('[data-point-hover]');
+   assert.equal(await outline.count(),1);
+   assert.equal(await outline.getAttribute('data-point-hover'),view+'-zero');
+   assert.equal(await outline.getAttribute('data-point-hover-view'),view==='main'?'main':'fixture-inset');
+   const surface=view==='main'?page.locator('.nm-map-surface'):page.locator('[data-map-inset="fixture-inset"]');
+   assert.equal(await surface.getAttribute('data-point-renderer'),renderer);
+   assert.equal(await outline.locator('circle').getAttribute('r'),'38');
+   assert(await page.evaluate(()=>map.getFrame()===hoverFrame));
+   await page.mouse.move(5,5);
+   assert.equal(await outline.count(),0);
+   results.push({pointHover:renderer,view,originalRadius:36,outlineRadius:38,frameReused:true});
+  }
+ }
+ await page.evaluate(()=>ok(map.updateOptions({pointRenderer:'svg',appearance:{},hiddenLayers:[]})));
+
  for(const view of ['main','inset']){
   await page.evaluate(()=>enableShared(2));await pointer(page,view);await assertShared(page,view,['absent','null'],true);
   await page.evaluate(()=>enableShared(3));await pointer(page,view);const complete=await assertShared(page,view,['absent','null','zero'],false);

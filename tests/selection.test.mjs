@@ -52,3 +52,14 @@ test('callback failures and reentrant authoritative changes preserve lifecycle a
 test('an unavailable view export slot rolls back selection and leaves no stale live highlight',t=>{
  const s=setup(t,{insets:[{id:'islands',featureIds:['b'],viewport:{x:55,y:55,width:40,height:40}}]}),errors=[],controller={...s.map,registerExportLayer(id,serialize,settings){if(settings?.viewId==='islands')throw Error('No view export slot');return s.map.registerExportLayer(id,serialize,settings);}},owner=unwrap(createMapSelection(controller,{mode:'multiple',onError:error=>errors.push(error)}));assert.equal(owner.select(b).diagnostic.code,'SELECTION_RENDER_ERROR');assert.deepEqual(ids(owner),[]);assert.equal(owner.getState().visibleCount,0);assert.equal(owner.getState().valid,true);assert.equal(s.host.querySelector('[data-map-selection-owner]'),null);assert(!s.map.exportSvg().includes('data-map-selection-owner'));assert.equal(errors.length,1);assert.equal(s.map.getData(),data);owner.destroy();
 });
+
+test('selected points and routes report source zero, explicit null and absence',t=>{
+  const values=[0,null,undefined];
+  const rows=values.map((value,index)=>({id:String(index),...(value===undefined?{}:{value})}));
+  const points=unwrap(preparePointLayer(rows.map(row=>({...row,coordinate:[0,0]})),{id:'points'}));
+  const routes=unwrap(prepareRouteLayer(rows.map(row=>({...row,coordinates:[[-2,0],[2,2]]})),{id:'routes'}));
+  const {map}=setup(t,{pointLayers:[points],routeLayers:[routes]});
+  const selected=rows.map(({id})=>({kind:'point',layerId:'points',id})).concat(rows.map(({id})=>({kind:'route',layerId:'routes',id})));
+  const owner=unwrap(createMapSelection(map,{mode:'multiple',selected}));
+  assert.deepEqual(owner.getState().items.map(item=>item.value),[...values,...values]);
+});

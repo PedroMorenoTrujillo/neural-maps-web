@@ -33,3 +33,43 @@ test('invalid appearance updates roll back frames, CSS resources and original da
 test('area selections restore their custom region strokes and keep scalar models unchanged',()=>{
  const areas=unwrap(prepareAreaLayer(data,{id:'areas',data:measurements,style:{stroke:'#556677',strokeWidth:2}})),{host,map}=setup({areaLayers:[areas],appearance:{regionStyles:{a:{stroke:'#123456',states:{selected:{stroke:'#ff00ff',strokeWidth:6}}}}}}),node=host.querySelector('[data-area="a"]');map.selectArea('areas','a');assert.equal(node.getAttribute('stroke'),'#ff00ff');assert.equal(node.getAttribute('stroke-width'),'6');map.selectArea('areas',null);assert.equal(node.getAttribute('stroke'),'#123456');assert.equal(node.getAttribute('stroke-width'),'2');assert.equal(areas.values[0].value,0);assert.equal(map.getFrame().areaLayers[0].features[0].value,0);map.destroy();
 });
+
+test('point hover keeps the accepted bubble radius and clears with tracking, camera or layer changes',()=>{
+  const bubbles=unwrap(preparePointLayer([{id:'city',coordinate:[0,0],value:10}],{id:'bubbles',type:'bubble'}));
+  const {host,map,window}=setup({pointLayers:[bubbles],appearance:{pointHover:{padding:2,stroke:'#123456'}}});
+  const point=()=>host.querySelector('[data-point="city"]');
+  const outline=()=>host.querySelector('[data-point-hover="city"]');
+  const focus=()=>point().dispatchEvent(new window.Event('focusin',{bubbles:true}));
+  const before=map.getFrame(),csv=map.exportPointsCsv();
+  focus();
+  const first=outline();
+  assert(first);
+  assert.equal(first.getAttribute('pointer-events'),'none');
+  const radius=Number(point().querySelector('circle').getAttribute('r'));
+  assert.equal(Number(first.querySelector('circle').getAttribute('r')),radius+2);
+  assert.equal(first.querySelector('circle').getAttribute('stroke'),'#123456');
+  assert.equal(map.getFrame(),before);
+  assert.equal(map.exportPointsCsv(),csv);
+  assert(!map.exportSvg().includes('data-point-hover'));
+  focus();
+  assert(outline()===first);
+
+  let reads=0;
+  const invalid={get stroke(){reads++;return '#123456';}};
+  assert.equal(map.updateOptions({appearance:{pointHover:invalid}}).status,'invalid');
+  assert.equal(reads,0);
+  assert(outline()===first);
+
+  map.zoomBy(1.2);
+  assert(!outline());
+  focus();
+  assert(outline());
+  unwrap(map.setLayerVisibility('bubbles',false));
+  assert(!outline());
+  unwrap(map.setLayerVisibility('bubbles',true));
+  unwrap(map.updateOptions({interaction:{layers:{bubbles:{hover:false}}}}));
+  focus();
+  assert(!outline());
+  map.destroy();
+  assert.equal(host.children.length,0);
+});
