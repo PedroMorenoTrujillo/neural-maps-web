@@ -77,3 +77,87 @@ test('export recursion and source mutation are rejected without returning mixed 
 test('registered compositions serialize below map legends while retaining vector output',t=>{
  const s=setup(t,{showLegend:true}),owner=unwrap(createMapComposition(s.map,[{id:'mini',anchor:{type:'region',id:'land'},data:null}],{mount:()=>({update(){},destroy(){},exportSvg:()=>vectorSvg})})),svg=unwrap(owner.exportSvg());assert(svg.indexOf('data-map-composition-export')<svg.indexOf('data-map-legend'));assert(!svg.includes('<!--neural-map-export-layers-->'));
 });
+
+test('an offset connector stops at the chart edge, follows the anchor, and stays under miniatures',t=>{
+ const s=setup(t);
+ const item={id:'offset-mini',anchor:{type:'point',layerId:'cities',id:'city'},data:null,
+   width:40,height:30,offset:{x:65,y:-20},connector:{stroke:'#345678',strokeWidth:2,opacity:.6,dash:[3,2]}};
+ const owner=unwrap(createMapComposition(s.map,[item],{mount:()=>({update(){},destroy(){},exportSvg:()=>vectorSvg})}));
+ const connector=()=>s.document.querySelector('[data-map-composition-connector="offset-mini"]');
+ const miniature=s.document.querySelector('[data-map-composition="offset-mini"]');
+ const line=connector();
+ const root=s.document.querySelector('[data-map-composition-owner]');
+ assert(root.firstElementChild.contains(line));
+ assert.equal(root.lastElementChild,miniature);
+ assert.equal(line.getAttribute('pointer-events'),'none');
+ assert.equal(line.getAttribute('aria-hidden'),'true');
+ assert.equal(line.getAttribute('stroke-dasharray'),'3 2');
+ assert.equal(line.getAttribute('stroke'),'#345678');
+ assert.equal(line.getAttribute('opacity'),'0.6');
+ assert.equal(Number(line.getAttribute('x2')),Number(miniature.getAttribute('x')));
+ const originalX=Number(line.getAttribute('x1'));
+ unwrap(s.map.updateOptions({camera:{zoom:1,panX:25,panY:10}}));
+ assert.equal(connector(),line);
+ assert.equal(Number(line.getAttribute('x1')),originalX+25);
+
+ const svg=unwrap(owner.exportSvg()),parsed=parseHTML(svg).document;
+ const exported=parsed.querySelector('[data-map-composition-connector="offset-mini"]');
+ for(const name of ['x1','y1','x2','y2','stroke','stroke-width','stroke-dasharray','opacity']){
+  assert.equal(exported.getAttribute(name),line.getAttribute(name),name);
+ }
+ assert(svg.indexOf('data-map-composition-connector')<svg.indexOf('data-map-composition-export'));
+
+ unwrap(s.map.setLayerVisibility('cities',false));
+ assert.equal(connector(),null);
+ assert(!unwrap(owner.exportSvg()).includes('data-map-composition-connector'));
+ unwrap(s.map.setLayerVisibility('cities',true));
+ assert.equal(connector(),line);
+ unwrap(owner.setItems([{...item,offset:{x:10,y:0}}]));
+ assert.equal(connector(),null);
+ assert.equal(s.document.querySelector('[data-map-composition="offset-mini"]'),miniature);
+ owner.destroy();
+ assert.equal(connector(),null);
+});
+
+test('the inset connector and exported vector share owning-view coordinates and shaped clips',t=>{
+ const s=setup(t,{insets:[{id:'islands',featureIds:['island'],viewport:{x:55,y:55,width:40,height:40},shape:'ellipse'}]});
+ const item={id:'inset-mini',anchor:{type:'point',layerId:'cities',id:'island-city'},data:null,
+   width:38,height:32,offset:{x:49,y:12},connector:{}};
+ const owner=unwrap(createMapComposition(s.map,[item],{mount:()=>({update(){},destroy(){},exportSvg:()=>vectorSvg})}));
+ const line=s.document.querySelector('[data-map-composition-connector]');
+ assert.equal(line.closest('[data-map-inset]').getAttribute('data-map-inset'),'islands');
+ assert.equal(line.closest('[data-map-inset]').style.clipPath,'ellipse(50% 50% at 50% 50%)');
+ const inset=s.map.getFrame().insets[0],ratio=(inset.bounds.right-inset.bounds.left)/inset.frame.width;
+ const parsed=parseHTML(unwrap(owner.exportSvg())).document,vector=parsed.querySelector('[data-map-composition-connector]');
+ assert(vector.parentElement.getAttribute('clip-path').includes('-field-0)'));
+ for(const [dimension,edge] of [['x','left'],['y','top']])for(const end of [1,2]){
+  const field=dimension+end,rootValue=inset.bounds[edge]+Number(line.getAttribute(field))*ratio;
+  assert(Math.abs(rootValue-Number(vector.getAttribute(field)))<1e-8,field);
+ }
+ const mainCamera=s.map.getFrame().camera;
+ s.map.zoomBy(1.2,'islands');
+ assert.equal(s.map.getFrame().camera,mainCamera);
+ assert.equal(s.document.querySelector('[data-map-composition-connector]'),line);
+});
+
+test('connector styles are bounded snapshots and invalid replacements leave the accepted chart unchanged',t=>{
+ const s=setup(t),dash=[4,2],style={stroke:'#556677',dash};
+ const item={id:'link',anchor:{type:'pixel',x:90,y:80},width:25,height:25,offset:{x:40,y:0},data:null,connector:style};
+ const owner=unwrap(createMapComposition(s.map,[item],{mount:s.mount}));
+ const line=s.document.querySelector('[data-map-composition-connector]');
+ assert(line.closest('[data-map-screen-annotations]'));
+ dash[0]=100;
+ style.stroke='#112233';
+ unwrap(owner.refresh());
+ assert.equal(line.getAttribute('stroke-dasharray'),'4 2');
+ assert.equal(line.getAttribute('stroke'),'#556677');
+ let reads=0;
+ const unsafe={get stroke(){reads++;return '#000000';}};
+ for(const connector of [unsafe,true,{stroke:'url(https://example.invalid)'},{strokeWidth:Infinity},{dash:[,2]},{opacity:2}]){
+  assert.equal(owner.setItems([{...item,connector}]).diagnostic.code,'INVALID_COMPOSITION_CONNECTOR');
+  assert.equal(s.document.querySelector('[data-map-composition-connector]'),line);
+ }
+ assert.equal(reads,0);
+ unwrap(owner.setItems([{...item,connector:false}]));
+ assert.equal(s.document.querySelector('[data-map-composition-connector]'),null);
+});

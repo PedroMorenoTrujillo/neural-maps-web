@@ -21,6 +21,8 @@ const result = createNeuralChartsComposition(map, createChart, [{
   data: breakdown,
   width: 80,
   height: 80,
+  offset: {x: 58, y: -25},
+  connector: {},
   label: 'Regional breakdown',
 }], {
   resolve: context => ({
@@ -46,6 +48,10 @@ The numbers in this example are an explicit application breakdown. They are not 
 
 Core resolves coordinate, region, point, area, tile, route and fixed-pixel anchors. An absent/hidden/offscreen/occluded anchor hides its miniature while retaining its owner and original item. `getState()` exposes visible, unresolved and failed items. Insets use their own camera and field clipping. Geographic miniatures inherit the same affine gesture preview as the map; fixed-pixel miniatures stay fixed. Chart events are isolated from map gestures and selection. Mount callbacks may explicitly synchronize chart activation with application map selection.
 
+Set `offset` to position the center of a miniature relative to its resolved anchor. Set `connector: {}` to draw the straight line from that anchor to the first edge of the miniature it reaches. A connector is omitted while the anchor is inside the miniature or the source entity is hidden. Its optional `stroke`, `strokeWidth`, `opacity` and `dash` fields provide the appearance controls. The default stroke uses the map theme's muted text color.
+
+The chart and connector share the same owning view, map/preview transform and inset clip. Connectors draw beneath the miniatures and do not take pointer or keyboard focus. SVG and image export use the same endpoints in map coordinates.
+
 The Charts adapter supports its actual four-argument factory contract and typed data/options/mount configuration. It plans into a virtual surface of at least 160 logical pixels and scales uniformly into smaller map miniatures. This respects Charts' size contract rather than bypassing it. Extremely elongated sizes that cannot fit Charts' 160–10000 range fail explicitly. Do not pass `title: ''`: Charts requires valid title text when supplied. Compact mode hides visual card headings and removes card padding; its SVG title and accessibility metadata remain available.
 
 Camera-only changes reposition existing DOM and skip chart replanning. New original values, items, payloads or dimensions update the chart. `updateOnViewChange: true` also invokes the resolver on view changes when content depends on the view. Keep mount capabilities stable to preserve chart state; changing mount callbacks/content/synchronization remounts that chart because those capabilities are not part of `ChartController.update`. Changing a mounted `instanceId` requires a new composition item ID.
@@ -58,4 +64,4 @@ SVG IDs and local `href`, `url(...)` and accessible label references are scoped 
 
 An export synchronizes chart values even when invoked by another map subscriber before this owner's render notification. Export from inside a composition's own render callback or mutation of the map while preparing export fails explicitly to prevent a mixed snapshot. Destroying the composition unregisters its export layer without affecting other map owners.
 
-Browser/device acceptance and visual tests remain required for `foreignObject`, fonts, pointer capture and image encoding. PDF exports remain a rasterized page rather than an accessible vector PDF. SSR maps do not instantiate DOM charts. These acceptance and accessibility limits keep relevant parity requirements partial.
+The optional Chromium fixture `tooling/verify-composition-browser.mjs` mounts the installed Neural Charts package for pie, donut and line charts on synthetic geography. It verifies source-aware selection, annotation activation, camera-only placement updates, fixed screen anchors, shaped inset ownership and the same connector geometry in SVG and PNG. Native fonts, screen readers and physical devices need their own acceptance. PDF output uses the composed raster page and SSR maps do not instantiate DOM charts.
