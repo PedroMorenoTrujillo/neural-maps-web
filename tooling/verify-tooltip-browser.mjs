@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {createServer} from 'node:http';import {fileURLToPath} from 'node:url';
-import {createHash} from 'node:crypto';import {build} from 'esbuild';
+import {createHash} from 'node:crypto';import {tooltipBrowserSdk} from './tooltip-browser-sdk.mjs';
 const {chromium}=await import(process.env.NEURAL_MAPS_PLAYWRIGHT_MODULE??'playwright-core');
 const directory=await mkdtemp(join(tmpdir(),'neural-tooltip-browser-')),results=[],errors=[],external=[];
 const reportPath=process.env.NEURAL_MAPS_TOOLTIP_BROWSER_REPORT??fileURLToPath(new URL('../artifacts/tooltip-browser-verification.json',import.meta.url));
@@ -52,7 +52,7 @@ async function singleDesktop(page){
  await page.evaluate(()=>{ok(map.updateOptions({hiddenLayers:[]}));});
 }
 try{
- await build({entryPoints:[fileURLToPath(new URL('../src/index.ts',import.meta.url))],outfile:join(directory,'sdk.js'),bundle:true,format:'esm',target:'es2022'});const bundle=await readFile(join(directory,'sdk.js'));
+ const {bundle,entryMode}=await tooltipBrowserSdk(directory);
  server=createServer((request,response)=>{if(request.url==='/'){response.setHeader('Content-Type','text/html');response.end(html);}else if(request.url==='/sdk.js'){response.setHeader('Content-Type','text/javascript');response.end(bundle);}else response.writeHead(404).end();});
  await new Promise((yes,no)=>{server.once('error',no);server.listen(0,'127.0.0.1',yes)});const origin='http://127.0.0.1:'+server.address().port;
  browser=await chromium.launch({headless:true,...(process.env.NEURAL_MAPS_CHROMIUM_PATH?{executablePath:process.env.NEURAL_MAPS_CHROMIUM_PATH}:{}),args:['--no-sandbox','--disable-dev-shm-usage']});
@@ -91,5 +91,5 @@ try{
  }
  assert(await phone.evaluate(()=>originalsIntact()));assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth),390);await phone.evaluate(()=>map.destroy());assert.equal(await phone.locator('.nm-map,[role="tooltip"]').count(),0);await phoneContext.close();
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await mkdir(new URL('../artifacts/',import.meta.url),{recursive:true});
- const report={schema:'neural-maps-tooltip-browser/1',browser:browser.version(),sdkSha256:createHash('sha256').update(bundle).digest('hex'),sourceLabel:process.env.NEURAL_MAPS_TOOLTIP_SOURCE_LABEL??null,results,errors,externalRequests:external,limits:'Authored synthetic shapes and observations; Chromium headless, CDP-emulated touch and DPR3. No physical-mobile, other-browser or assistive-technology certification. Single points verify zero/null/absence in mouse, focus, keyboard and CDP tap contexts, including default text and onHover. Other tooltip timing/portal/split options and all aggregate variants are outside this fixture.'};await writeFile(reportPath,JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));
+ const report={schema:'neural-maps-tooltip-browser/1',browser:browser.version(),entryMode,sdkSha256:createHash('sha256').update(bundle).digest('hex'),sourceLabel:process.env.NEURAL_MAPS_TOOLTIP_SOURCE_LABEL??null,results,errors,externalRequests:external,limits:'Authored synthetic shapes and observations; Chromium headless, CDP-emulated touch and DPR3. No physical-mobile, other-browser or assistive-technology certification. Single points verify zero/null/absence in mouse, focus, keyboard and CDP tap contexts, including default text and onHover. Other tooltip timing/portal/split options and all aggregate variants are outside this fixture.'};await writeFile(reportPath,JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));
 }finally{await browser?.close();if(server)await new Promise(yes=>server.close(yes));await rm(directory,{recursive:true,force:true});}
