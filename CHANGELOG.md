@@ -7,3 +7,5 @@ Independent JavaScript/TypeScript adapter for Neural Maps Core. Includes SVG/Can
 Added independent color/bubble legends, anchored annotations, controlled point editing, source-preserving data exports, persistent typed event subscriptions and optional sonification. Optional composition injects Neural Charts and participates in central SVG/image/PDF/print export without adding a Charts runtime dependency to Maps.
 
 Patterns, catalog loading, planar/SVG support and additional audio controls are tracked with their tests and acceptance notes. Local packages remain 0.x. Browser/mobile, screen-reader and full option-level parity acceptance are still explicit in the inventory; this is not an npm release announcement.
+
+Class legends now show all normal class sets together and wrap compactly in horizontal orientation, with shared swatch/text/hit-area geometry. Screen size does not enable pagination. Source-aware item contexts distinguish zero, null and absence across input paths and mark computed clusters explicitly; callbacks that replace accepted sources cannot emit stale selections or tooltips.

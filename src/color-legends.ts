@@ -68,13 +68,18 @@ export function getColorLegends(frame:MapFrame,options:MapOptions={}):MapResult<
     let gradient:MapColorLegendPanel['gradient'],page=0,pageCount=1;
     try{
       if(description.kind==='classes'){
-        const pageSize=rule.pageSize??6;pageCount=Math.max(1,Math.ceil(description.classes.length/pageSize));page=Math.min(rule.page??0,pageCount-1);
+        if(rule.pageSize===undefined&&description.classes.length>100)return invalid('More than 100 legend classes require an explicit presentation budget.');
+        const pageSize=rule.pageSize??Math.max(1,description.classes.length);pageCount=Math.max(1,Math.ceil(description.classes.length/pageSize));page=Math.min(rule.page??0,pageCount-1);
+        let rowX=padding,rowTop=cursor,rowHeightUsed=0;
         for(const entry of description.classes.slice(page*pageSize,(page+1)*pageSize)){
           const label=entry.name??(entry.from===undefined&&entry.to===undefined?'Todos los valores':entry.from===undefined?'≤ '+format(entry.to!):entry.to===undefined?'≥ '+format(entry.from):entry.from===entry.to?format(entry.from):format(entry.from)+' – '+format(entry.to));
-          const top=cursor,start=texts.length,visible=!hiddenClasses.includes(entry.index),end=wrap(label,padding+17,top,width-2*padding-17),height=Math.max(classToggle==='disabled'?0:36,end-top),shift=(height-(end-top))/2;
+          const cellWidth=orientation==='horizontal'?Math.min(width-2*padding,Math.max(48,17+estimateLabelWidth(label,fontSize))):width-2*padding;
+          if(orientation==='horizontal'&&rowX>padding&&rowX+cellWidth>width-padding){rowTop+=rowHeightUsed+4;rowX=padding;rowHeightUsed=0;}
+          const left=orientation==='horizontal'?rowX:padding,top=orientation==='horizontal'?rowTop:cursor,start=texts.length,visible=!hiddenClasses.includes(entry.index),end=wrap(label,left+17,top,cellWidth-17),height=Math.max(classToggle==='disabled'?0:24,end-top),shift=(height-(end-top))/2;
           for(let index=start;index<texts.length;index++)texts[index]=Object.freeze({...texts[index]!,y:texts[index]!.y+shift,classIndex:entry.index,...(!visible?{opacity:.4,textDecoration:'line-through' as const}:{})});
-          rects.push(Object.freeze({x:padding,y:classToggle==='disabled'?top+2:top+(height-10)/2,width:10,height:10,fill:entry.color,stroke:undefined,classIndex:entry.index,...(!visible?{opacity:.4}:{})}));
-          classRows.push(Object.freeze({index:entry.index,label,visible,x:padding,y:top,width:width-2*padding,height}));cursor=top+height+4;
+          rects.push(Object.freeze({x:left,y:top+(height-10)/2,width:10,height:10,fill:entry.color,stroke:undefined,classIndex:entry.index,...(!visible?{opacity:.4}:{})}));
+          classRows.push(Object.freeze({index:entry.index,label,visible,x:left,y:top,width:cellWidth,height}));
+          if(orientation==='horizontal'){rowX+=cellWidth+10;rowHeightUsed=Math.max(rowHeightUsed,height);cursor=rowTop+rowHeightUsed+4;}else cursor=top+height+4;
         }
         if(pageCount>1){text(`${page*pageSize+1}–${Math.min(description.classes.length,(page+1)*pageSize)} / ${description.classes.length}`,padding,cursor+fontSize);cursor+=rowHeight+3;}
       }else if(description.domain){

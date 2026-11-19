@@ -36,3 +36,19 @@ test('keyboard pagination retains the next-button direction across successive pa
  const {host,map,window}=setup({colorScale:{classes:Array.from({length:8},(_,i)=>({from:i,to:i+1,color:'#1155aa',name:'Class '+i}))},colorLegend:{pageSize:2}}),document=host.ownerDocument,prototype=window.HTMLElement.prototype,original=prototype.focus;let active;Object.defineProperty(document,'activeElement',{configurable:true,get:()=>active});prototype.focus=function(){active=this;};
  try{let next=host.querySelector('[data-color-direction="next"]');next.focus();next.dispatchEvent(new window.Event('click',{bubbles:true}));assert.equal(active.getAttribute('data-color-direction'),'next');assert.equal(active.getAttribute('data-color-page'),'2');active.dispatchEvent(new window.Event('click',{bubbles:true}));assert.equal(active.getAttribute('data-color-direction'),'next');assert.equal(active.getAttribute('data-color-page'),'3');assert(host.querySelector('.nm-color-legends').textContent.includes('5–6 / 8'));}finally{prototype.focus=original;map.destroy();}
 });
+
+test('normal class legends show every class without automatic pagination',()=>{
+ const classes=Array.from({length:8},(_,i)=>({from:i,to:i+1,name:'Class '+i,color:'#1155aa'})),{host,map}=setup({colorScale:{classes},colorLegend:{classToggle:'automatic'}}),panel=unwrap(getColorLegends(map.getFrame(),map.captureState().options)).panels[0];
+ assert.equal(panel.pageCount,1);assert.deepEqual(panel.classRows.map(row=>row.index),[0,1,2,3,4,5,6,7]);assert.equal(host.querySelectorAll('button[data-color-class]').length,8);assert(!host.querySelector('[data-color-page]'));for(const entry of classes)assert(map.exportColorLegendSvg().includes(entry.name));map.destroy();
+});
+
+test('compact horizontal classes wrap without overlapping their labels or click targets',()=>{
+ const classes=[{to:25,color:'#dbeafe'},{from:25,to:50,color:'#60a5fa'},{from:50,to:75,color:'#2563eb'},{from:75,color:'#1e40af'}],options={colorScale:{classes},colorLegend:{width:180,fontSize:10,classToggle:'automatic',orientation:'horizontal',title:'Index'}},frame=unwrap(planWebMap(data,{...options,data:measurements})),panel=unwrap(getColorLegends(frame,options)).panels[0],vertical=unwrap(getColorLegends(frame,{...options,colorLegend:{...options.colorLegend,orientation:'vertical'}})).panels[0];
+ assert(panel.height<vertical.height);assert(panel.height<=120);assert.equal(panel.classRows.length,4);
+ for(const row of panel.classRows){assert(row.height>=24);assert(row.x>=10&&row.x+row.width<=panel.width-10);for(const other of panel.classRows)if(other.index!==row.index)assert(row.x+row.width<=other.x||other.x+other.width<=row.x||row.y+row.height<=other.y||other.y+other.height<=row.y);}
+ const long={...options,colorScale:{classes:classes.map((entry,index)=>({...entry,name:index?'A long class label that must wrap safely':'Zero'}))}};const longPanel=unwrap(getColorLegends(frame,long)).panels[0];for(const row of longPanel.classRows){assert(row.x+row.width<=longPanel.width-10);assert(row.y+row.height<longPanel.height);}
+});
+
+test('exceptionally large class legends require an explicit budget instead of adding automatic pages',()=>{
+ const {map}=setup(),frame=map.getFrame(),classes=Array.from({length:101},(_,i)=>({from:i,to:i+1,color:'#1155aa'}));assert.equal(map.updateOptions({colorScale:{classes}}).status,'invalid');assert.equal(map.getFrame(),frame);unwrap(map.updateOptions({colorScale:{classes},colorLegend:{pageSize:20}}));assert.equal(unwrap(getColorLegends(map.getFrame(),map.captureState().options)).panels[0].pageCount,6);map.destroy();
+});

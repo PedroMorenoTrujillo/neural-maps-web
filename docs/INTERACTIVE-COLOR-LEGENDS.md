@@ -22,7 +22,9 @@ Unknown layers, nonexistent classes and malformed state are rejected before the 
 
 ## Automatic, controlled and explicit actions
 
-`MapColorLegendRule.classToggle` accepts `disabled` (default), `automatic`, or `controlled`, with root defaults and optional per-layer overrides. A visible class row exposes an ordinary HTML button with `aria-pressed="true"`. Hidden rows remain available with a dimmed swatch and struck-through text; native keyboard activation and retained focus let users restore them. Interactive rows have a minimum height of 36 logical pixels before any host scaling. Their HTML hit area shares the SVG panel's scaled coordinates, with pagination outside that coordinate box.
+`MapColorLegendRule.classToggle` accepts `disabled` (default), `automatic`, or `controlled`, with root defaults and optional per-layer overrides. A visible class row exposes an ordinary HTML button with `aria-pressed="true"`. Hidden rows remain available with a dimmed swatch and struck-through text; native keyboard activation and retained focus let users restore them. Interactive rows have a minimum height of 24 logical pixels before any host scaling. Their HTML hit area shares the SVG panel's scaled coordinates.
+
+Normal legends show all classes together, without automatic pagination. Horizontal classes wrap by their measured text width; vertical classes remain a compact list. Swatches, text and hit areas share the same planned rectangles in the live DOM and SVG exports. More than 100 classes require an explicit presentation budget and otherwise return a diagnostic before accepting the scene. The existing `pageSize` API remains an explicit application choice; a screen resize never enables it automatically. The showcase presents its complete class legends without page controls.
 
 `getColorLegends(frame, options)` supplies immutable `classRows`, `hiddenClasses`, `classToggle` and `indicator` metadata per panel. `classRows` contain the actual index, label, visible state and rectangle. Optional `classIndex`/`opacity` on swatches and `classIndex`/`opacity`/`textDecoration` on text support custom views and Angular's static SVG without another classifier.
 
