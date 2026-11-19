@@ -170,7 +170,7 @@ function encodeRasterPdf(
   object(7,'<< /Type /StructTreeRoot /K [8 0 R] /ParentTree << /Nums [0 [8 0 R]] >> /ParentTreeNextKey 1 >>');
   object(8,`<< /Type /StructElem /S /Figure /P 7 0 R /Pg 3 0 R /K 0 /Alt ${pdfUnicode(metadata.description)} >>`);
   const xref=length,size=offsets.length;
-  write(`xref\n0 ${size}\n0000000000 65535 f \n`);
+  write("xref\n0 "+size+"\n0000000000 65535 f \n");
   for(let id=1;id<size;id++)write(String(offsets[id]).padStart(10,'0')+' 00000 n \n');
   write(`trailer\n<< /Size ${size} /Root 1 0 R /Info 6 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
   const result=new Uint8Array(length);
