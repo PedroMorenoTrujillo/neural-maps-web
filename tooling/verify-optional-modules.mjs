@@ -13,7 +13,7 @@ import ts from 'typescript';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const entries={
  map:['createMap'],
- data:['parseCsv','readMapCsv','normalizeMapRows','readMapTable','transformMapTable','readHtmlTable','createDataLoader','createPublicSheetSource','createPublicSheetLoader','createMapCatalogLoader','buildMapDataTable','renderMapDataHtml','renderMapSpreadsheetXml','renderMapDataJson','exportMapData'],
+ data:['parseCsv','readMapCsv','normalizeMapRows','readMapTable','transformMapTable','readHtmlTable','readMapHtmlTable','loadMapData','updateMapLayers','createDataLoader','createPublicSheetSource','createPublicSheetLoader','createMapCatalogLoader','buildMapDataTable','renderMapDataHtml','renderMapSpreadsheetXml','renderMapDataJson','exportMapData'],
  sonification:['prepareSonificationTimeline','exportSonificationMidi','exportSonificationWav','createSonification','createSonificationSpeech'],
  motion:['createMapMotion','createMapClusterMotion'],
  responsive:['createMapResponsive'],
@@ -76,8 +76,8 @@ assert.equal(reads,0);assert.equal(fetchCalls,0);console.log(JSON.stringify({ent
  const lazy=join(directory,'lazy.mjs');await writeFile(lazy,`import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';const trace=()=>readFileSync(process.env.NEURAL_MODULE_TRACE,'utf8');const map=await import('@neural-maps/web/map');assert.equal(typeof map.createMap,'function');const before=trace();for(const name of ${JSON.stringify(optionalOwners)})assert(!before.includes('/web/dist/'+name),name);const data=await import('@neural-maps/web/data');assert.equal(typeof data.transformMapTable,'function');const after=trace();assert(after.includes('/web/dist/data.js'));assert(!after.includes('/web/dist/sonification.js'));assert(!after.includes('/web/dist/index.js'));console.log(JSON.stringify({baseMapWithoutOptionalOwners:true,dataLoadedAfterDynamicImport:true,sonificationStillAbsent:true}));`);
  const lazyResult=JSON.parse(run(process.execPath,['--no-warnings','--experimental-loader',pathToFileURL(loader).href,lazy],directory,{NEURAL_MODULE_TRACE:join(directory,'lazy-trace.jsonl')}));
  const source=Object.entries(entries).map(([name,values],index)=>`import {${values.map(value=>value+' as module'+index+'_'+value).join(',')}} from '@neural-maps/web/${name}';`).join('\n')+`
-import type {MapController,MapOptions} from '@neural-maps/web/map';
-import type {MapTableTransformOptions,MapTableTransform,DataLoaderOptions} from '@neural-maps/web/data';
+import type {MapController,MapItemReference,MapOptions} from '@neural-maps/web/map';
+import type {MapTableTransformOptions,MapTableTransform,DataLoaderOptions,MapLayerChange,MapDataBundleOptions,MapCatalogLoader} from '@neural-maps/web/data';
 import type {MapSonificationOptions,SonificationTimeline} from '@neural-maps/web/sonification';
 import type {MapMotionOptions,MapClusterMotionOptions} from '@neural-maps/web/motion';
 import type {MapResponsiveOptions} from '@neural-maps/web/responsive';
@@ -86,7 +86,20 @@ import type {HeatmapImageOptions,HeatmapOverlayOptions,PreparedHeatmapGrid} from
 import type {MapAccessibilityOptions} from '@neural-maps/web/accessibility';
 import type {PreparedMap,MapFrame,MapResult} from '@neural-maps/web/ssr';
 declare const map:MapController;declare const source:PreparedMap;declare const grid:PreparedHeatmapGrid;declare const plannedFrame:MapFrame;
-const options:MapOptions={data:[{featureId:'a',value:0}],tooltip:{hideDelay:100}};
+const options:MapOptions={
+  data:[{featureId:'a',value:0}],tooltip:{hideDelay:100},
+  onEvent:event=>{if(event.type==='pointer'){const lon:EventCoordinate=event.coordinate;void lon;}},
+  onPointSelect:point=>{const identity:string=point.id;void identity;},
+};
+type EventCoordinate=readonly [number,number]|undefined;
+const reference:MapItemReference={kind:'bubble',id:'a',layerId:'readings',viewId:'detail'};
+map.activateItem(reference);
+const layerChanges:readonly MapLayerChange[]=[{action:'patchPoints',id:'readings',changes:[{id:'a',value:0}]}];
+module1_updateMapLayers(map,layerChanges);
+declare const catalogs:MapCatalogLoader;
+const bundleOptions:MapDataBundleOptions={table:{idKey:'countryCode',valueKey:'current',mapKey:'code'}};
+module1_loadMapData(catalogs,'example',[{countryCode:'001',current:0}],bundleOptions);
+
 const tableOptions:MapTableTransformOptions={startRow:0,endColumn:2,transpose:true};
 const table:MapResult<MapTableTransform>=module1_transformMapTable({columns:['metric','a'],rows:[['value',0]]},tableOptions);
 const loader:DataLoaderOptions={load:async()=>[{featureId:'a',value:0}]};module1_createDataLoader(map,loader);

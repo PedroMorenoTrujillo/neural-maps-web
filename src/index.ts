@@ -11,7 +11,7 @@ export {createPointImageResources,isPointImageResources} from './point-image-res
 export {getPointImageDefinitions,getPointImageGlyph} from './point-image-svg.js';
 export type {PointImageDefinition,PointImageGlyph,PointImageGlyphInput} from './point-image-svg.js';
 export type {PointImageResources,PointImageResourcesOptions,PointImageResourcesState,PointImageBinding,PointImageSource,PointImageStatus,PointImageResourceState,PointImageLoadOptions,PointImageDecoder,PointImageDecodeContext,DecodedPointImage} from './point-image-types.js';
-export {configureMapCache,releaseMapCaches,getMapCacheStats,getBaseMapFeature,getPreparedPoint,getVisiblePointIndex,preparePlanarMap,preparePlanarPaths,flattenSvgPath,importSvgMap,parseSvgTransform,prepareMapSeries,prepareProviderRasterLayer,getRasterProviderInfo,rasterProviderNames,sourceCoordinateToPixel,pixelToSourceCoordinate,normalizeMapRows,readMapTable,transformMapTable,exportSonificationWav,exportSonificationMidi,prepareSonificationTimeline,prepareMapAnchor,resolveMapAnchor,pointSymbols,pointSymbolVertices,pointSymbolPath,pointSymbolContains,createProjection,registerProjection,parseCsv,readMapCsv,prepareMap,prepareRasterLayer,prepareFlowLayer,rebindFlowLayer,prepareRegionBubbleLayer,prepareTileLayer,prepareAreaLayer,prepareGeoHeatmapLayer,preparePointLayer,patchPointLayer,prepareRouteLayer,joinMapData} from '@neural-maps/core';
+export {configureMapCache,releaseMapCaches,getMapCacheStats,getBaseMapFeature,getPreparedPoint,getVisiblePointIndex,preparePlanarMap,preparePlanarPaths,flattenSvgPath,importSvgMap,parseSvgTransform,prepareMapSeries,prepareProviderRasterLayer,getRasterProviderInfo,rasterProviderNames,sourceCoordinateToPixel,pixelToSourceCoordinate,projectedToPixel,pixelToProjected,pixelToLonLat,lonLatToPixel,normalizeMapRows,readMapTable,transformMapTable,exportSonificationWav,exportSonificationMidi,prepareSonificationTimeline,prepareMapAnchor,resolveMapAnchor,pointSymbols,pointSymbolVertices,pointSymbolPath,pointSymbolContains,createProjection,registerProjection,parseCsv,readMapCsv,prepareMap,prepareRasterLayer,prepareFlowLayer,rebindFlowLayer,prepareRegionBubbleLayer,prepareTileLayer,prepareAreaLayer,prepareGeoHeatmapLayer,preparePointLayer,patchPointLayer,prepareRouteLayer,joinMapData} from '@neural-maps/core';
 export {prepareAnnotationLayer,getMapAnnotations,readAnnotationsJson} from './annotations.js';
 export {createSonification} from './sonification.js';
 export type {MapSonificationOptions,MapSonificationState,MapSonification,SonificationSource,SonificationWaveform,SonificationDiagnostic,SonificationEarcon} from './sonification.js';
@@ -26,7 +26,10 @@ export {renderMapSvg,exportMapCsv,planWebMap} from './svg.js';
 
 
 
-export {readHtmlTable,createDataLoader} from './data.js';
+export {readHtmlTable,readMapHtmlTable,loadMapData,createDataLoader} from './data.js';
+export type {HtmlTableOptions,MapHtmlTableOptions,MapDataBundle,MapDataBundleOptions} from './data.js';
+export {updateMapLayers} from './layer-updates.js';
+export type {MapLayerChange,MapLayerKind} from './layer-updates.js';
 
 export {planMapImageExport,exportMapImage,exportMapPdf} from './image-export.js';
 export type {MapImageExportOptions,MapImageExportPlan,MapPdfExportOptions} from './image-export.js';

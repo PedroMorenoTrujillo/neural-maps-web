@@ -1,5 +1,9 @@
 import type {MapCamera,MapDatum,MapFrame,MapMarker,MapRegion,MapResult,PreparedMap,ProjectionInput,PreparedPointLayer,PlannedPoint,PlannedMarker,ColorScale,PreparedRouteLayer,PlannedRoute,PreparedAreaLayer,AreaHit,PreparedTileLayer,TilePoint,Position,Bounds,FitBoundsOptions,PreparedRasterLayer,RasterTile,MapInsetOptions,XY,LabelPosition,PlacedLabel} from '@neural-maps/core';
 export type MapItemKind='region'|'area'|'tile'|'point'|'bubble'|'cluster'|'route'|'marker';
+export type MapItemReference=Readonly<{id:string;viewId?:string}>&(
+  |Readonly<{kind:'region'|'marker'}>
+  |Readonly<{kind:'area'|'tile'|'point'|'bubble'|'cluster'|'route';layerId:string}>
+);
 export type MapItemContext=Readonly<{id:string;name:string;value:number|null;/** Original measurement state when its prepared source is known. */availability?:'value'|'null'|'absent';/** Original scalar; undefined for absent measurements and aggregates. */sourceValue?:number|null;/** True for a computed cluster, which has no original scalar row. */aggregate?:boolean;viewId:string;layerId?:string}>&(
   |Readonly<{kind:'region'|'area';feature:MapRegion}>
   |Readonly<{kind:'point'|'bubble'|'cluster';point:PlannedPoint}>
@@ -174,6 +178,8 @@ export interface MapController {
   hideTooltip():void;
   setColorClassVisibility(legendId:string,classIndex:number,visible:boolean):MapResult<MapFrame>;
   setColorLegendPage(id:string,page:number):MapResult<MapFrame>;exportColorLegendSvg():string;
+  /** Activate a currently drawn entity through the same interaction policy as keyboard and pointer input. */
+  activateItem(reference:MapItemReference):MapResult<MapItemContext>;
   exportAnnotationsJson():string;
   exportBubbleLegendSvg():string;
   update(data:PreparedMap,options?:MapOptions):MapResult<MapFrame>;
