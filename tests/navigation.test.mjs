@@ -8,7 +8,7 @@ function mounted(navigation){const {document,window}=parseHTML('<html><body><div
 function dispatch(window,node,type,properties){const event=new window.Event(type,{bubbles:true,cancelable:true});Object.assign(event,properties);node.dispatchEvent(event);return event;}
 test('buttons use configured zoom factor and accessible labels, retain live configuration',()=>{
  const {map,document,window}=mounted({position:'top-left',zoomFactor:2,buttonSize:48,buttons:['zoomIn','reset'],labels:{zoomIn:'Ampliar dos veces'}});
- const buttons=[...document.querySelectorAll('.nm-map button')];assert.equal(buttons[0].getAttribute('aria-label'),'Ampliar dos veces');assert.equal(buttons[0].style.width,'48px');assert.equal(buttons[1].hidden,true);assert.equal(buttons[0].parentNode.style.top,'14px');buttons[0].dispatchEvent(new window.Event('click'));assert.equal(map.getFrame().camera.zoom,2);buttons[2].dispatchEvent(new window.Event('click'));assert.equal(map.getFrame().camera.zoom,1);
+ const buttons=[...document.querySelectorAll('.nm-map button')];assert.equal(buttons[0].getAttribute('aria-label'),'Ampliar dos veces');assert.equal(buttons[0].style.width,'48px');assert.equal(buttons[2].hidden,true);assert.equal(buttons[0].parentNode.style.top,'14px');buttons[0].dispatchEvent(new window.Event('click'));assert.equal(map.getFrame().camera.zoom,2);buttons[1].dispatchEvent(new window.Event('click'));assert.equal(map.getFrame().camera.zoom,1);
  map.updateOptions({navigation:{zoomFactor:3,buttons:[]}});assert.equal(buttons[0].parentNode.hidden,true);map.destroy();
 });
 test('wheel sensitivity normalizes delta modes and preserves zoom anchor',()=>{
@@ -24,4 +24,31 @@ test('double click can be disabled without changing selection or camera',()=>{
 test('invalid navigation options reject transactionally and copy mutable configuration',()=>{
  const options={buttons:['zoomIn'],labels:{zoomIn:'Zoom'}};const resolved=resolveMapNavigation(options);assert.equal(resolved.status,'ok');options.buttons.push('reset');options.labels.zoomIn='Changed';assert.deepEqual(resolved.value.buttons,['zoomIn']);assert.equal(resolved.value.labels.zoomIn,'Zoom');assert(Object.isFrozen(resolved.value.labels));
  const {map}=mounted();for(const navigation of [{zoomFactor:1},{position:'middle'},{buttons:['reset','reset']},{labels:{reset:'<valid text>'.repeat(30)}},{wheelSensitivity:Infinity}]){const frame=map.getFrame();assert.equal(map.updateOptions({navigation}).status,'invalid');assert(map.getFrame()===frame);}map.destroy();
+});
+
+test('navigation lays out the same configurable buttons in caller order and clamps offsets to its view',()=>{
+ const {map,document,window}=mounted({position:'top-left',buttons:['reset','zoomIn'],offsetX:19,offsetY:21,layout:'vertical',style:{background:'#112233',color:'#ffffff',borderRadius:4}});
+ const controls=document.querySelector('.nm-map-controls'),[reset,plus,minus]=controls.querySelectorAll('button');
+ assert.equal(controls.style.flexDirection,'column');
+ assert.equal(controls.style.left,'19px');
+ assert.equal(controls.style.top,'21px');
+ assert.equal(reset.dataset.navigationAction,'reset');
+ assert.equal(reset.style.background,'#112233');
+ assert.equal(reset.style.borderRadius,'4px');
+ assert.equal(minus.hidden,true);
+ plus.dispatchEvent(new window.Event('click'));
+ assert.equal(map.getFrame().camera.zoom,1.5);
+ reset.dispatchEvent(new window.Event('click'));
+ assert.equal(map.getFrame().camera.zoom,1);
+ const before=map.getFrame();
+ let reads=0;
+ const result=map.updateOptions({navigation:{get style(){reads++;return {};}}});
+ assert.equal(result.status,'invalid');
+ assert.equal(reads,0);
+ assert.equal(map.getFrame(),before);
+ map.updateOptions({showControls:false,navigation:{style:{}}});
+ assert.equal(controls.style.display,'none');
+ assert(controls.contains(reset));
+ assert.equal(reset.style.borderRadius,'7px');
+ map.destroy();
 });

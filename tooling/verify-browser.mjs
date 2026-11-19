@@ -29,6 +29,26 @@ try{
   }
   console.log('Chromium corners:',renderer,custom?'custom order':'default order','passed');
  }
+ const controls=page.locator('.nm-map-controls');
+ assert.equal(await controls.isHidden(),true);
+ await page.evaluate(()=>{map.resetView();ok(map.updateOptions({showControls:true,pointRenderer:'svg',layerOrder:undefined,navigation:{position:'top-left',offsetX:19,offsetY:23,layout:'vertical',buttons:['reset','zoomIn'],zoomFactor:2.5,style:{background:'#102030'}}}));});
+ const reset=controls.getByRole('button',{name:'Restablecer vista'}),plus=controls.getByRole('button',{name:'Acercar'});
+ const resetBox=await reset.boundingBox(),plusBox=await plus.boundingBox();
+ assert(plusBox.y>resetBox.y);
+ assert.equal(Math.round(plusBox.x),Math.round(resetBox.x));
+ assert.equal(await controls.evaluate(node=>node.style.left),'19px');
+ assert.equal(await controls.evaluate(node=>node.style.top),'23px');
+ assert.equal(await reset.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(16, 32, 48)');
+ await plus.focus();
+ await page.keyboard.press('Enter');
+ assert.equal(await page.evaluate(()=>map.getFrame().camera.zoom),2.5);
+ await page.evaluate(()=>ok(map.updateOptions({navigation:{buttons:['zoomIn','reset']}})));
+ assert(await plus.evaluate(node=>node===document.activeElement));
+ await reset.click();
+ assert.equal(await page.evaluate(()=>map.getFrame().camera.zoom),1);
+ await page.evaluate(()=>ok(map.updateOptions({showControls:false,navigation:undefined})));
+ assert.equal(await controls.isHidden(),true);
+ results.push({navigation:true,configuredOffsets:true,verticalOrder:true,focusRetained:true,zoomAndReset:true});
  // Exercise native RAF rendering and a rapid reversal in a real browser DOM.
  await page.evaluate(()=>{
   map.resetView();
