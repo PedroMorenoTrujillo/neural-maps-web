@@ -88,3 +88,25 @@ test('navigation announcements observe accepted cameras and share the data annou
  owner.destroy();
  assert.equal(s.clock.tasks.size,0);
 });
+
+test('default explorer activation uses native item events and respects layer restrictions',t=>{
+ const points=unwrap(preparePointLayer([{id:'p',coordinate:[0,0],value:0}],{id:'points'}));
+ const routes=unwrap(prepareRouteLayer([{id:'r',coordinates:[[0,0],[5,1]],value:null}],{id:'routes'}));
+ const activations=[];
+ const s=setup(t,{
+   pointLayers:[points],routeLayers:[routes],
+   onPointSelect:point=>activations.push(['point',point.id,point.value]),
+   onRouteSelect:route=>activations.push(['route',route.id,route.value]),
+ });
+ const owner=unwrap(createMapAccessibility(s.map));
+ unwrap(owner.focusItem({kind:'point',layerId:'points',id:'p'}));
+ activeButton(s).dispatchEvent(keyEvent(s.window,'Enter'));
+ unwrap(owner.focusItem({kind:'route',layerId:'routes',id:'r'}));
+ activeButton(s).dispatchEvent(keyEvent(s.window,' '));
+ assert.deepEqual(activations,[['point','p',0],['route','r',null]]);
+ unwrap(s.map.updateOptions({interaction:{layers:{points:{selection:false}}}}));
+ unwrap(owner.focusItem({kind:'point',layerId:'points',id:'p'}));
+ activeButton(s).dispatchEvent(keyEvent(s.window,'Enter'));
+ assert.equal(activations.length,2);
+ owner.destroy();
+});

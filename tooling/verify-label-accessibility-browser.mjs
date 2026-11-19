@@ -29,19 +29,22 @@ const points=ok(preparePointLayer([
   {id:'zero',name:'Zero point',coordinate:[-10,4],value:0},
   {id:'null',name:'Null point',coordinate:[10,4],value:null},
   {id:'absent',name:'Absent point',coordinate:[11,-7]},
+  {id:'words',name:'Text marker',coordinate:[0,11],radius:0},
 ],{id:'cities',radius:6}));
 const clustered=ok(preparePointLayer([
   {id:'cluster-a',coordinate:[-13,11],value:2},
   {id:'cluster-b',coordinate:[-13,11],value:5},
 ],{id:'aggregated',cluster:{enabled:true}}));
+const activated=[];
 const config={
   width:790,height:400,title:'Source <map>',description:'Source overview',
   projection:'equirectangular',pointLayers:[points,clustered],pointRenderer:'svg',showControls:true,showLegend:true,
   insets:[{id:'details',featureIds:['island'],shape:'ellipse',viewport:{x:64,y:51,width:32,height:43}}],
   data:[{featureId:'donut',value:0},{featureId:'island',value:null}],
+  onPointSelect:point=>activated.push(point.id),
   appearance:{regionStyles:{donut:{fill:'#111111'},island:{fill:'#eeeeee'}}},
   patterns:{definitions:[{id:'marks',kind:'stripes',foreground:'#eeeeee',background:'#111111'}],assignments:[{patternId:'marks',kind:'region',id:'donut'}]},
-  labels:{format:'{name} · {value}',contrast:'auto',resolve:()=>undefined,kinds:{region:true,cluster:{format:'{name}',rotation:12}},allowOverlap:true},
+  labels:{format:'{name} · {value}',contrast:'auto',resolve:()=>undefined,kinds:{region:true,point:{format:'{name}',showWithoutGlyph:true},cluster:{format:'{name}',rotation:12}},allowOverlap:true},
 };
 const map=ok(createMap(document.getElementById('host'),data,config));
 const owner=ok(createMapAccessibility(map,{
@@ -50,7 +53,7 @@ const owner=ok(createMapAccessibility(map,{
   announcements:{navigation:true,debounceMs:50,minIntervalMs:250},
   highContrast:true,table:{pageSize:2},
 }));
-window.testApi={ok,map,owner,data,getMapLabels,hitTestMap,sourceCoordinateToPixel,config};
+window.testApi={ok,map,owner,data,getMapLabels,hitTestMap,sourceCoordinateToPixel,config,activated};
 </script>`;
 const results=[],errors=[];
 let browser,server;
@@ -71,7 +74,7 @@ try{
   await new Promise((yes,no)=>{server.once('error',no);server.listen(0,'127.0.0.1',yes);});
   const origin='http://127.0.0.1:'+server.address().port;
   browser=await chromium.launch({executablePath:process.env.NEURAL_MAPS_CHROMIUM_PATH??undefined,args:['--no-sandbox','--disable-dev-shm-usage']});
-  const page=await browser.newPage({viewport:{width:1000,height:950}});
+  const page=await browser.newPage({viewport:{width:1000,height:950},hasTouch:true});
   const external=[];
   page.on('pageerror',error=>errors.push(error.message));
   page.on('request',request=>{if(!request.url().startsWith(origin+'/'))external.push(request.url());});
@@ -95,6 +98,7 @@ try{
       insetClip:!!document.querySelector('[data-map-inset="details"] text[data-map-label]')?.closest('[data-inset-clip]'),
       live,exported:[...exported.querySelectorAll('text[data-map-label]')].map(node=>node.textContent),
       pattern:!!document.querySelector('svg pattern'),
+      textMarker:main.some(label=>label.context.id==='words')&&!document.querySelector('[data-point="words"]'),
     };
   });
   assert.equal(labels.anchorHit,'donut');
@@ -106,7 +110,8 @@ try{
   assert(labels.insetClip);
   assert.deepEqual([...labels.live].sort(),[...labels.exported].sort());
   assert(labels.pattern);
-  results.push({interiorSourceLabel:true,sameLabelScene:true,insetClip:true,clusterRotation:true,pattern:true});
+  assert(labels.textMarker);
+  results.push({interiorSourceLabel:true,sameLabelScene:true,insetClip:true,clusterRotation:true,pattern:true,textMarker:true});
 
   const layers=page.getByRole('group',{name:'Capas del mapa',exact:true});
   const layerToggle=layers.getByRole('checkbox',{name:'cities',exact:true});
@@ -127,6 +132,8 @@ try{
   await page.evaluate(()=>testApi.ok(testApi.owner.focusItem({kind:'point',id:'zero',layerId:'cities'})));
   const currentText=()=>page.locator(':focus').textContent();
   assert.equal(await currentText(),'Zero point: 0 · main');
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await page.evaluate(()=>testApi.activated),['zero']);
   await page.keyboard.press('ArrowRight');
   assert.equal(await currentText(),'Null point: nulo · main');
   await page.keyboard.press('ArrowRight');
@@ -139,6 +146,16 @@ try{
   assert.equal(await currentText(),'Original inset: nulo · details');
   await page.evaluate(()=>testApi.ok(testApi.map.setInsetCamera('details',{zoom:1.05,panX:0,panY:0})));
   assert.equal(await currentText(),'Original inset: nulo · details');
+  const sameAfterCamera=await page.evaluate(()=>{
+    const {map}=testApi;
+    const live=[...document.querySelectorAll('[data-map-inset="details"] text[data-map-label]')].map(node=>node.textContent);
+    const exported=new DOMParser().parseFromString(map.exportSvg(),'image/svg+xml');
+    const saved=[...exported.querySelectorAll('[data-map-inset="details"] text[data-map-label]')].map(node=>node.textContent);
+    return live.length>0&&JSON.stringify(live)===JSON.stringify(saved);
+  });
+  assert(sameAfterCamera);
+  await page.keyboard.press('Tab');
+  assert.equal(await page.locator('[data-map-a11y-item]:focus').count(),0);
   assert.equal(await explorer.locator('tbody tr').count(),2);
   await explorer.locator('[data-map-a11y-table-next]').focus();
   await page.keyboard.press('Enter');
@@ -149,7 +166,7 @@ try{
   await page.locator('#after').focus();
   await page.evaluate(()=>testApi.ok(testApi.map.setCamera({zoom:1.08,panX:0,panY:0})));
   assert.equal(await currentText(),'After map');
-  results.push({keyboardOrder:true,pagedFocus:true,viewFocusRestoration:true,externalFocusPreserved:true,navigationAnnouncement:true,originalTable:true,nativeLegendKeyboard:true,namedMapControls:true});
+  results.push({keyboardOrder:true,pagedFocus:true,viewFocusRestoration:true,externalFocusPreserved:true,navigationAnnouncement:true,originalTable:true,nativeLegendKeyboard:true,tabLeavesItems:true,exportAgreesAfterCamera:true,nativePointActivation:true,namedMapControls:true});
 
   await page.setViewportSize({width:390,height:900});
   await page.addStyleTag({content:'html{font-size:32px}'});
@@ -168,14 +185,19 @@ try{
   assert(zoom.width>=44&&zoom.height>=44,JSON.stringify(zoom));
   assert.equal(zoom.viewport,zoom.scrollWidth);
   assert(zoom.forced);
+  const target=explorer.locator('[data-map-a11y-item][tabindex="0"]');
+  await target.scrollIntoViewIfNeeded();
+  const bounds=await target.boundingBox();
+  await page.touchscreen.tap(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+  assert.deepEqual(await page.evaluate(()=>testApi.activated),['zero','zero']);
   await page.evaluate(()=>testApi.owner.destroy());
   assert.equal(await page.locator('.nm-map-surface:focus').count(),1);
   assert.equal(await explorer.count(),0);
   await page.evaluate(()=>testApi.map.destroy());
-  results.push({enlargedText:true,forcedColors:true,minimumTargets:true,focusReturnedOnDestroy:true,zoom});
+  results.push({enlargedText:true,forcedColors:true,minimumTargets:true,emulatedTap:true,focusReturnedOnDestroy:true,zoom});
   assert.deepEqual(errors,[]);
   assert.deepEqual(external,[]);
-  const report={schema:'neural-maps-label-accessibility-browser/1',browser:browser.version(),results,errors,external,limits:'Author-created geometry in headless Chromium. Enlarged root text and forced colors are emulated. Physical touch, assistive technology and WCAG require separate testing.'};
+  const report={schema:'neural-maps-label-accessibility-browser/1',browser:browser.version(),results,errors,external,limits:'Author-created geometry in headless Chromium. Enlarged root text, forced colors and touch are emulated. Physical touch, assistive technology and WCAG require separate testing.'};
   if(process.env.NEURAL_MAPS_LABEL_A11Y_REPORT)await writeFile(process.env.NEURAL_MAPS_LABEL_A11Y_REPORT,JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report,null,2));
 }finally{
