@@ -1,0 +1,60 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {parseHTML} from 'linkedom';
+import {prepareMap,preparePointLayer,createMap} from '../dist/index.js';
+import {getMapPoint,sourceCoordinateToPixel} from '@neural-maps/core';
+const ok=r=>{assert.equal(r.status,'ok',r.diagnostic?.message);return r.value;},source={title:'Authored timing fixture',url:'local:',license:'Test',version:'1',attribution:'Synthetic geometry only'};
+const mapData=ok(prepareMap({type:'FeatureCollection',features:[{type:'Feature',id:'main',properties:{name:'Synthetic main'},geometry:{type:'Polygon',coordinates:[[[-25,-15],[25,-15],[25,15],[-25,15],[-25,-15]]]}},{type:'Feature',id:'island',properties:{name:'Synthetic inset'},geometry:{type:'Polygon',coordinates:[[[40,-8],[56,-8],[56,8],[40,8],[40,-8]]]}}]},{source}));
+const originalRows=[{id:'zero',name:'Original zero',coordinate:[-10,0],value:0},{id:'null',name:'Original null',coordinate:[10,0],value:null},{id:'absent',name:'Original absent',coordinate:[48,0]}],points=ok(preparePointLayer(originalRows,{id:'observations',radius:24}));
+class Clock{now=0;next=0;tasks=new Map();history=[];install(){this.set=globalThis.setTimeout;this.clear=globalThis.clearTimeout;globalThis.setTimeout=(fn,ms=0)=>{const id=++this.next;this.tasks.set(id,{at:this.now+ms,fn});this.history.push(fn);return id;};globalThis.clearTimeout=id=>this.tasks.delete(id);}tick(ms){const end=this.now+ms;for(;;){const task=[...this.tasks.entries()].filter(([,t])=>t.at<=end).sort((a,b)=>a[1].at-b[1].at||a[0]-b[0])[0];if(!task)break;this.now=task[1].at;this.tasks.delete(task[0]);task[1].fn();}this.now=end;}restore(){globalThis.setTimeout=this.set;globalThis.clearTimeout=this.clear;}}
+function mount(options={}){const {document,window}=parseHTML('<html><body><div id="host"></div></body></html>'),host=document.getElementById('host'),map=ok(createMap(host,mapData,{height:400,projection:'equirectangular',pointLayers:[points],showControls:false,showLegend:false,colorLegend:false,...options}));return {document,window,host,map,get surface(){return host.querySelector('.nm-map-surface');},get tip(){return host.querySelector('[role="tooltip"]');}};}
+function fire(s,target,type,extra={}){const event=new s.window.Event(type,{bubbles:true,cancelable:true});Object.assign(event,extra);target.dispatchEvent(event);}
+const node=(s,id='zero',view)=>s.host.querySelector((view?'[data-map-inset="'+view+'"] ':'')+'[data-point="'+id+'"]');
+function move(s,id='zero',view='main',dx=0){const point=getMapPoint(s.map.getFrame(),'observations',id,view);assert(point);fire(s,node(s,id,view==='main'?undefined:view),'pointermove',{pointerType:'mouse',clientX:point.x+dx,clientY:point.y});}
+function withClock(run){const clock=new Clock();clock.install();let s;try{run(clock,options=>(s=mount(options)));}finally{s?.map.destroy();clock.restore();}}
+
+test('timing options reject invalid budgets and accessors without accepting a replacement frame',()=>{
+ const s=mount(),before=s.map.getFrame();for(const tooltip of [{showDelay:-1},{hideDelay:Infinity},{showDelay:60001},{hideDelay:1.5},{stickOnContact:'yes'}]){assert.equal(s.map.updateOptions({tooltip}).status,'invalid');assert.equal(s.map.getFrame(),before);}let calls=0;for(const key of ['showDelay','hideDelay','stickOnContact']){const tooltip={};Object.defineProperty(tooltip,key,{enumerable:true,get(){calls++;throw Error('Never read');}});assert.equal(s.map.updateOptions({tooltip}).status,'invalid');const inherited=Object.create(tooltip);assert.equal(s.map.updateOptions({tooltip:inherited}).status,'invalid');}assert.equal(calls,0);const config={showDelay:25,hideDelay:50,stickOnContact:true};ok(s.map.updateOptions({tooltip:config}));assert(!Object.isFrozen(config));assert.deepEqual(config,{showDelay:25,hideDelay:50,stickOnContact:true});s.map.destroy();
+});
+
+test('one initial hover deadline uses the latest pointer position without formatting every move',()=>withClock((clock,create)=>{
+ let formatted=0;const s=create({tooltip:{showDelay:100,formatter:c=>{formatted++;return c.name;}}}),owner=node(s);s.tip.getBoundingClientRect=()=>({width:100,height:40});move(s);for(let i=0;i<99;i++){clock.tick(1);move(s,'zero','main',i%3);}assert.equal(clock.tasks.size,1);assert.equal(formatted,0);assert.equal(s.tip.style.display,'none');assert.equal(owner.getAttribute('aria-describedby'),null);clock.tick(1);assert.equal(formatted,1);assert.equal(s.tip.style.display,'block');assert.equal(owner.getAttribute('aria-describedby'),s.tip.id);assert.equal(clock.tasks.size,0);move(s);assert.equal(formatted,2);assert.equal(clock.tasks.size,0);
+}));
+
+test('a new source item replaces the pending request and cannot show an older measurement',()=>withClock((clock,create)=>{
+ const seen=[],s=create({tooltip:{showDelay:100,formatter:c=>{seen.push([c.id,c.availability,c.sourceValue]);return c.name;}}});move(s);clock.tick(70);move(s,'null');const stale=clock.history[0];clock.tick(30);assert.deepEqual(seen,[]);stale();assert.deepEqual(seen,[]);clock.tick(70);assert.deepEqual(seen,[['null','null',null]]);assert.equal(node(s).getAttribute('aria-describedby'),null);assert.equal(node(s,'null').getAttribute('aria-describedby'),s.tip.id);
+}));
+
+test('normal leave delay keeps one deadline and reenter cancels its stale callback',()=>withClock((clock,create)=>{
+ const s=create({tooltip:{hideDelay:100}}),owner=node(s);move(s);fire(s,s.surface,'pointerleave');const stale=clock.history.at(-1);clock.tick(60);fire(s,s.surface,'pointerleave');assert.equal(clock.tasks.size,1);move(s);assert.equal(clock.tasks.size,0);stale();assert.equal(s.tip.style.display,'block');fire(s,s.surface,'pointerleave');clock.tick(99);assert.equal(s.tip.style.display,'block');assert.equal(owner.getAttribute('aria-describedby'),s.tip.id);clock.tick(1);assert.equal(s.tip.style.display,'none');assert.equal(owner.getAttribute('aria-describedby'),null);
+}));
+
+test('accepted source, camera, options, snapshots, Escape, explicit hide and destroy cancel pending hover',()=>{
+ for(const action of ['source','camera','options','snapshot','Escape','hide','destroy'])withClock((clock,create)=>{
+  let calls=0;const s=create({tooltip:{showDelay:100,hideDelay:100,formatter:()=>{calls++;return 'Unexpected stale text';}}}),snapshot=s.map.captureState();move(s);const stale=clock.history.at(-1);assert.equal(clock.tasks.size,1);
+  if(action==='source')ok(s.map.updateOptions({pointLayers:[]}));else if(action==='camera')s.map.zoomBy(1.1);else if(action==='options')ok(s.map.updateOptions({tooltip:{showDelay:500}}));else if(action==='snapshot')ok(s.map.restoreState(snapshot));else if(action==='Escape')fire(s,s.surface,'keydown',{key:'Escape'});else if(action==='hide')s.map.hideTooltip();else s.map.destroy();
+  assert.equal(clock.tasks.size,0,action);clock.tick(1000);stale();assert.equal(calls,0,action);assert.equal(s.tip?.style.display??'none','none',action);
+ });
+});
+
+test('focus, keyboard cursor and taps are immediate even with pointer delays; their dismissal is hard',()=>withClock((clock,create)=>{
+ const contexts=[],s=create({tooltip:{showDelay:100,hideDelay:100,formatter:c=>{contexts.push(c);return c.name;}}});move(s);fire(s,node(s),'focusin');assert.equal(clock.tasks.size,0);assert.equal(contexts.at(-1).sourceValue,0);fire(s,node(s),'focusout');assert.equal(s.tip.style.display,'none');assert.equal(clock.tasks.size,0);fire(s,node(s,'null'),'click',{pointerType:'touch'});assert.equal(s.tip.style.display,'block');assert.equal(contexts.at(-1).availability,'null');assert.equal(clock.tasks.size,0);fire(s,s.surface,'pointerleave',{pointerType:'touch'});assert.equal(s.tip.style.display,'none');assert.equal(clock.tasks.size,0);s.map.hideTooltip();fire(s,s.surface,'keydown',{key:']'});assert.equal(s.tip.style.display,'block');assert.equal(clock.tasks.size,0);ok(s.map.updateOptions({tooltip:{showDelay:100,touch:false}}));fire(s,node(s),'click',{pointerType:'touch'});assert.equal(s.tip.style.display,'none');assert.equal(clock.tasks.size,0);
+}));
+
+test('sticky contact crosses the map gap, preserves text on contact and resumes normal input on return',()=>withClock((clock,create)=>{
+ const seen=[],s=create({tooltip:{showDelay:100,hideDelay:100,stickOnContact:true,formatter:c=>{seen.push(c.id);return c.name;}}});move(s);clock.tick(100);assert.equal(s.tip.style.pointerEvents,'auto');fire(s,s.surface,'pointermove',{pointerType:'mouse',clientX:0,clientY:0});assert.equal(s.tip.style.display,'block');assert.equal(clock.tasks.size,0);fire(s,s.surface,'pointerleave',{relatedTarget:s.tip});fire(s,s.tip,'pointerenter');move(s,'null');assert.deepEqual(seen,['zero']);fire(s,s.tip,'pointerleave',{relatedTarget:s.surface});move(s,'null');assert.deepEqual(seen,['zero','null']);assert.equal(clock.tasks.size,0);fire(s,s.surface,'pointerleave');clock.tick(100);assert.equal(s.tip.style.display,'none');assert.equal(node(s,'null').getAttribute('aria-describedby'),null);
+}));
+
+test('sticky content never survives hard dismissal or frame replacement',()=>withClock((clock,create)=>{
+ const s=create({tooltip:{stickOnContact:true,hideDelay:500}});for(const action of ['hide','Escape','options']){move(s);fire(s,s.tip,'pointerenter');if(action==='hide')s.map.hideTooltip();else if(action==='Escape')fire(s,s.surface,'keydown',{key:'Escape'});else ok(s.map.updateOptions({tooltip:{stickOnContact:true,hideDelay:500}}));assert.equal(s.tip.style.display,'none');assert.equal(s.tip.style.pointerEvents,'none');assert.equal(node(s).getAttribute('aria-describedby'),null);assert.equal(clock.tasks.size,0);}
+}));
+
+test('delayed shared inset query preserves original absence and owning view without changing source rows',()=>withClock((clock,create)=>{
+ let context;const s=create({insets:[{id:'detail',featureIds:['island'],viewport:{x:60,y:55,width:35,height:40}}],tooltip:{showDelay:100,shared:{kinds:['point'],maxItems:4},sharedFormatter:c=>{context=c;return {lines:c.items.map(item=>item.availability)};}}}),original=s.map.exportPointsCsv(),pixel=sourceCoordinateToPixel(s.map.getFrame(),[48,0],'detail');fire(s,node(s,'absent','detail'),'pointermove',{pointerType:'mouse',clientX:pixel.x,clientY:pixel.y});clock.tick(100);assert.equal(context.viewId,'detail');assert.equal(context.items.length,1);assert.equal(context.items[0].availability,'absent');assert.equal(context.items[0].sourceValue,undefined);assert.equal(s.map.exportPointsCsv(),original);assert.equal(JSON.stringify(originalRows),JSON.stringify([{id:'zero',name:'Original zero',coordinate:[-10,0],value:0},{id:'null',name:'Original null',coordinate:[10,0],value:null},{id:'absent',name:'Original absent',coordinate:[48,0]}]));
+}));
+
+test('a formatter that dismisses or replaces the map cannot revive delayed or immediate stale text',()=>withClock((clock,create)=>{
+ let s;const formatter=()=>{s.map.hideTooltip();return 'Never paint after explicit dismissal';};s=create({tooltip:{showDelay:100,formatter}});move(s);clock.tick(100);assert.equal(s.tip.style.display,'none');assert.equal(node(s).getAttribute('aria-describedby'),null);fire(s,node(s),'focusin');assert.equal(s.tip.style.display,'none');ok(s.map.updateOptions({tooltip:{showDelay:100,formatter:()=>{s.map.updateOptions({tooltip:{formatter:()=> 'New owner'}});return 'Old owner';}}}));move(s);clock.tick(100);assert.equal(s.tip.style.display,'none');assert.equal(clock.tasks.size,0);
+}));
+
+test('gesture start cancels pointer timing and default input remains immediate without timing options',()=>withClock((clock,create)=>{
+ const s=create({tooltip:{showDelay:100}});move(s);fire(s,s.surface,'pointerdown',{button:0,pointerId:1,clientX:100,clientY:100,pointerType:'mouse'});fire(s,s.surface,'pointermove',{pointerId:1,clientX:120,clientY:100,pointerType:'mouse'});assert.equal(clock.tasks.size,0);clock.tick(100);assert.equal(s.tip.style.display,'none');fire(s,s.surface,'pointerup',{pointerId:1,clientX:120,clientY:100,pointerType:'mouse'});ok(s.map.updateOptions({tooltip:{}}));move(s);assert.equal(s.tip.style.display,'block');fire(s,s.surface,'pointerleave');assert.equal(s.tip.style.display,'none');assert.equal(clock.tasks.size,0);
+}));

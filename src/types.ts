@@ -44,6 +44,10 @@ export interface TooltipContent {readonly title?:TooltipText;readonly lines:read
 export interface MapTooltipOptions {
   readonly enabled?:boolean;readonly position?:'pointer'|'point'|'fixed';readonly fixedPosition?:'top-left'|'top-right'|'bottom-left'|'bottom-right';
   readonly offset?:number;readonly maxWidth?:number;readonly touch?:boolean;
+  /** Optional initial pointer-hover and normal pointer-leave delays, in milliseconds (0–60000). Focus/taps remain immediate. */
+  readonly showDelay?:number;readonly hideDelay?:number;
+  /** Retain the current tooltip while the pointer travels to or contacts its text. */
+  readonly stickOnContact?:boolean;
   /** Text or structured text only. Returning null/false suppresses the tooltip. */
   readonly formatter?:(context:MapItemContext)=>string|TooltipContent|null|false;
   /** Include one topmost item per visible layer in the topmost owning view. */
