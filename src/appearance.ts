@@ -28,6 +28,8 @@ export interface MapAppearanceOptions {
   /** Geographic fitting padding in logical view units; omitted retains Core's default. */
   readonly spacing?:number;readonly credits?:MapCreditOptions|false;
   readonly pointHover?:MapPointHoverOptions|false;
+  /** Optional outline on hover or keyboard focus, aligned to the tile footprint. */
+  readonly tileHover?:Omit<MapPointHoverOptions,'padding'>|false;
   readonly regions?:MapRegionAppearance;readonly regionStyles?:Readonly<Record<string,MapRegionAppearance>>;
   /** Scoped overrides distinguish the base source from area layers sharing the same feature IDs. */
   readonly source?:MapRegionLayerAppearance;
@@ -40,6 +42,7 @@ export interface ResolvedMapAppearance {
   readonly borderWidth:number;readonly borderRadius:number;readonly spacing:number|undefined;
   readonly credits:Readonly<{enabled:boolean;text:string|undefined;href:string|undefined;fontSize:number}>;
   readonly pointHover:Readonly<Required<MapPointHoverOptions>>|undefined;
+  readonly tileHover:Readonly<Required<Omit<MapPointHoverOptions,'padding'>>>|undefined;
   readonly regions:MapRegionAppearance;readonly regionStyles:Readonly<Record<string,MapRegionAppearance>>;readonly hasHoverStates:boolean;readonly hasInactiveStates:boolean;
   readonly source:MapRegionLayerAppearance;readonly areaLayers:Readonly<Record<string,MapRegionLayerAppearance>>;
 }
@@ -108,7 +111,13 @@ export function resolveMapAppearance(options:MapAppearanceInput={}):MapResult<Re
     strokeWidth:hover.strokeWidth===undefined?2:number(hover.strokeWidth,1,12,'appearance.pointHover.strokeWidth'),
     padding:hover.padding===undefined?2:number(hover.padding,0,16,'appearance.pointHover.padding'),
   });
-  const result:ResolvedMapAppearance=Object.freeze({background:input.background===undefined?palette.background:color(input.background,'appearance.background'),surface:palette.surface,borderColor:border.color===undefined?palette.border:color(border.color,'appearance.border.color'),textColor:palette.text,mutedTextColor:palette.mutedText,accentColor:palette.accent,selectionColor:palette.selection,regionStroke:palette.regionStroke,tooltipBackground:palette.tooltipBackground,tooltipText:palette.tooltipText,contrastText:palette.contrastText,fontFamily:palette.fontFamily,borderWidth:border.width===undefined?0:number(border.width,0,16,'appearance.border.width'),borderRadius:border.radius===undefined?12:number(border.radius,0,128,'appearance.border.radius'),spacing:input.spacing===undefined?undefined:number(input.spacing,0,512,'appearance.spacing'),credits:Object.freeze({enabled:credit!==undefined&&credit.enabled!==false,text:credit?.text===undefined?undefined:text(credit.text,'appearance.credits.text'),href:credit?.href===undefined?undefined:link(credit.href,'appearance.credits.href'),fontSize:credit?.fontSize===undefined?10:number(credit.fontSize,8,24,'appearance.credits.fontSize')}),regions,regionStyles,source,areaLayers,hasHoverStates,hasInactiveStates,pointHover});
+  const tile=input.tileHover===undefined||input.tileHover===false?undefined:record(input.tileHover,'appearance.tileHover');
+  if(tile)for(const field of Object.keys(tile))if(field!=='stroke'&&field!=='strokeWidth')return fail('Unknown tile hover field.','appearance.tileHover.'+field);
+  const tileHover=tile&&Object.freeze({
+    stroke:tile.stroke===undefined?palette.selection:color(tile.stroke,'appearance.tileHover.stroke'),
+    strokeWidth:tile.strokeWidth===undefined?2:number(tile.strokeWidth,1,12,'appearance.tileHover.strokeWidth'),
+  });
+  const result:ResolvedMapAppearance=Object.freeze({background:input.background===undefined?palette.background:color(input.background,'appearance.background'),surface:palette.surface,borderColor:border.color===undefined?palette.border:color(border.color,'appearance.border.color'),textColor:palette.text,mutedTextColor:palette.mutedText,accentColor:palette.accent,selectionColor:palette.selection,regionStroke:palette.regionStroke,tooltipBackground:palette.tooltipBackground,tooltipText:palette.tooltipText,contrastText:palette.contrastText,fontFamily:palette.fontFamily,borderWidth:border.width===undefined?0:number(border.width,0,16,'appearance.border.width'),borderRadius:border.radius===undefined?12:number(border.radius,0,128,'appearance.border.radius'),spacing:input.spacing===undefined?undefined:number(input.spacing,0,512,'appearance.spacing'),credits:Object.freeze({enabled:credit!==undefined&&credit.enabled!==false,text:credit?.text===undefined?undefined:text(credit.text,'appearance.credits.text'),href:credit?.href===undefined?undefined:link(credit.href,'appearance.credits.href'),fontSize:credit?.fontSize===undefined?10:number(credit.fontSize,8,24,'appearance.credits.fontSize')}),regions,regionStyles,source,areaLayers,hasHoverStates,hasInactiveStates,pointHover,tileHover});
   const key=JSON.stringify(result),owner=(supplied.appearance&&typeof supplied.appearance==='object'?supplied.appearance:theme&&typeof theme==='object'?theme:options) as object,named=supplied.appearance===undefined&&(theme===undefined||typeof theme==='string'),prior=named?namedAppearances.get(base):cachedInputs.get(owner)?.value;if(prior&&JSON.stringify(prior)===key)return {status:'ok',value:prior};if(named)namedAppearances.set(base,result);else cachedInputs.set(owner,{key,value:result});return {status:'ok',value:result};
 }catch(error){return {status:'invalid',diagnostic:error instanceof AppearanceError?{code:error.code,message:error.message,path:error.path}:{code:'INVALID_MAP_APPEARANCE',message:'Unable to read map appearance.',path:'appearance'}};}}
 export function bindMapAppearance(frame:MapFrame,appearance:ResolvedMapAppearance):void{frames.set(frame,appearance);for(const inset of frame.insets)frames.set(inset.frame,appearance);}

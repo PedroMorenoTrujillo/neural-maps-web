@@ -81,13 +81,15 @@ export interface MapColorClassVisibilityEvent {
 }
 export interface MapColorLegendRule {
   readonly enabled?:boolean;readonly title?:string;readonly tickCount?:number;readonly tickValues?:readonly number[];
+  /** Overrides the legend orientation for this axis. */
+  readonly orientation?:'horizontal'|'vertical';
   readonly formatValue?:(value:number,context:MapColorLegendContext)=>string;
   readonly showMissing?:boolean;readonly missingLabel?:string;readonly page?:number;readonly pageSize?:number;
   /** Explicit opt-in. Controlled native clicks propose a state without applying it. */
   readonly classToggle?:'disabled'|'automatic'|'controlled';readonly indicator?:boolean;
 }
 export interface MapColorLegendOptions extends MapColorLegendRule {
-  readonly orientation?:'horizontal'|'vertical';readonly position?:'top-left'|'top-right'|'bottom-left'|'bottom-right';
+  readonly position?:'top-left'|'top-right'|'bottom-left'|'bottom-right';
   readonly width?:number;readonly length?:number;readonly fontSize?:number;readonly maxLegends?:number;
   readonly background?:string;readonly textColor?:string;readonly borderColor?:string;
   readonly regions?:MapColorLegendRule|false;readonly layers?:Readonly<Record<string,MapColorLegendRule|false>>;

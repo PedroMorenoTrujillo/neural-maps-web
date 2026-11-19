@@ -3,12 +3,15 @@ import type {PreparedHeatmapGrid,HeatmapSample,MapFrame,MapResult,ColorScale,Bou
 import {escapeXml} from './xml.js';
 import {prepareHeatmapColorMask} from './heatmap-color-mask.js';
 import type {HeatmapColorClassMask} from './heatmap-color-mask.js';
+import {heatmapBlurRadius,smoothHeatmapColors} from './heatmap-blur.js';
 
 export interface HeatmapImageOptions {
   readonly viewId?:string;readonly method?:'bilinear'|'nearest';readonly colorScale?:ColorScale;
   /** Presentation-only mask using the original source palette, independently of image colors. */
   readonly colorClassMask?:HeatmapColorClassMask;
   readonly sourceIds?:readonly string[];
+  /** Optional visual blur in logical view pixels, from zero through eight. */
+  readonly blur?:number;
   /** Output pixels per logical view pixel. No silent downsampling. */
   readonly resolution?:number;readonly maxPixels?:number;readonly maxBufferBytes?:number;readonly includeValues?:boolean;
   /** Estimated output pixels plus scanline field-edge visits; checked before allocating the output. */
@@ -48,10 +51,12 @@ export async function renderHeatmapImage(frame:MapFrame,grid:PreparedHeatmapGrid
   const viewId=options.viewId??'main',view=getMapView(frame,viewId);if(!view)return fail('UNKNOWN_INSET','Heatmap image view does not exist.');if(view.coordinateSpace==='planar')return fail('GEOGRAPHIC_HEATMAP_REQUIRED','Longitude/latitude heatmaps require a geographic view.');
   const resolution=options.resolution??1,maxPixels=options.maxPixels??1048576,maxBytes=options.maxBufferBytes??32*1024*1024,maxWork=options.maxWork??16777216,chunk=options.chunkRows??16,signal=options.signal,includeValues=options.includeValues??false,onProgress=options.onProgress;
   if(!Number.isFinite(resolution)||resolution<.125||resolution>4||!Number.isInteger(maxPixels)||maxPixels<1||maxPixels>4194304||!Number.isInteger(maxBytes)||maxBytes<4||maxBytes>128*1024*1024||!Number.isInteger(maxWork)||maxWork<1||maxWork>134217728||!Number.isInteger(chunk)||chunk<1||chunk>256||options.includeValues!==undefined&&typeof options.includeValues!=='boolean'||options.yieldControl!==undefined&&typeof options.yieldControl!=='function'||options.onProgress!==undefined&&typeof options.onProgress!=='function'||options.signal!==undefined&&typeof options.signal.aborted!=='boolean')return fail('INVALID_HEATMAP_IMAGE_OPTIONS','Expected bounded resolution, pixel/byte/work/chunk budgets, callbacks and cancellation signal.');
-  const width=Math.max(1,Math.ceil(view.width*resolution)),height=Math.max(1,Math.ceil(view.height*resolution)),count=width*height,bufferBytes=count*(includeValues?12:4)+(options.sourceIds&&options.sourceIds.length<grid.cells.length?grid.cells.length:0);
-  if(width>8192||height>8192||!Number.isSafeInteger(count)||count>maxPixels||bufferBytes>maxBytes)return fail('HEATMAP_IMAGE_BUDGET','Requested heatmap image exceeds its pixel or typed-buffer budget.');
+  const blur=options.blur===undefined?0:options.blur;
+  if(!Number.isFinite(blur)||blur<0||blur>8)return fail('INVALID_HEATMAP_IMAGE_OPTIONS','Blur must be from zero through eight logical view pixels.');
+  const radius=heatmapBlurRadius(blur,resolution),width=Math.max(1,Math.ceil(view.width*resolution)),height=Math.max(1,Math.ceil(view.height*resolution)),count=width*height,bufferBytes=count*(includeValues?12:4)+(options.sourceIds&&options.sourceIds.length<grid.cells.length?grid.cells.length:0);
+  if(width>8192||height>8192||!Number.isSafeInteger(count)||count>maxPixels||bufferBytes+(radius?count*4:0)>maxBytes)return fail('HEATMAP_IMAGE_BUDGET','Requested heatmap image exceeds its pixel or typed-buffer budget.');
   if(signal?.aborted)return fail('HEATMAP_RENDER_CANCELLED','Heatmap rendering was cancelled.');
-  const insetIndex=frame.insets.findIndex(inset=>inset.id===viewId),selected=insetIndex>=0?frame.insets[insetIndex]:undefined,insets=frame.insets.slice(Math.max(0,insetIndex)),edgeVisits=insets.reduce((sum,inset)=>sum+(inset.shape==='polygon'?inset.field.length:1),0)*(height+1);if(edgeVisits+count+(options.sourceIds?grid.cells.length+options.sourceIds.length:0)>maxWork)return fail('HEATMAP_WORK_BUDGET','Output pixels, source ownership and scanline field-edge visits exceed the configured work budget.');
+  const insetIndex=frame.insets.findIndex(inset=>inset.id===viewId),selected=insetIndex>=0?frame.insets[insetIndex]:undefined,insets=frame.insets.slice(Math.max(0,insetIndex)),edgeVisits=insets.reduce((sum,inset)=>sum+(inset.shape==='polygon'?inset.field.length:1),0)*(height+1);if(edgeVisits+count*(radius?7:1)+(options.sourceIds?grid.cells.length+options.sourceIds.length:0)>maxWork)return fail('HEATMAP_WORK_BUDGET','Output pixels, blur, source ownership and scanline field-edge visits exceed the configured work budget.');
   const sampler=createHeatmapSampler(grid,{method:options.method,sourceIds:options.sourceIds});if(sampler.status==='invalid')return sampler;const palette=createHeatmapColorSampler(grid,options.colorScale);if(palette.status==='invalid')return palette;
   const maskProperty=Object.getOwnPropertyDescriptor(options,'colorClassMask');if('colorClassMask'in options&&(!maskProperty||!('value'in maskProperty)))return fail('INVALID_HEATMAP_COLOR_MASK','Color class masks must be own data properties.');
   const mask=prepareHeatmapColorMask(maskProperty?.value);if(mask.status==='invalid')return mask;const visibleValue=mask.value;
@@ -69,6 +74,7 @@ export async function renderHeatmapImage(frame:MapFrame,grid:PreparedHeatmapGrid
       }
       if((row+1)%chunk===0||row+1===height){onProgress?.(Object.freeze({completedRows:row+1,totalRows:height}));if(row+1<height)await yieldControl();}
     }
+    if(radius&&sampledCount&&!(await smoothHeatmapColors(rgba,width,height,radius,chunk,signal,yieldControl)))return fail('HEATMAP_RENDER_CANCELLED','Heatmap rendering was cancelled.');
     if(signal?.aborted)return fail('HEATMAP_RENDER_CANCELLED','Heatmap rendering was cancelled.');
     return {status:'ok',value:Object.freeze({schema:'neural-map-heatmap-image/1',kind:'derived-interpolation-image',source:grid,frame,viewId,width,height,logicalWidth:view.width,logicalHeight:view.height,placement,method:sampler.value.method,paletteDomain:palette.value.domain,paletteQuantization:palette.value.quantization,rgba,values,bufferBytes,sampledCount,transparentCount:count-sampledCount})};
   }catch(error){return fail('HEATMAP_RENDER_FAILED',error instanceof Error?error.message:'Heatmap projection or rendering failed.');}

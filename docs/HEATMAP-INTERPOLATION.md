@@ -83,3 +83,11 @@ The low-level `renderHeatmapImage`, `sampleHeatmapPixel`, `encodeHeatmapImage` a
 ## Local numerical measurement
 
 A local Node CPU run used 100,000 original cells, three warmups and seven measured batches. A cold preparation took 517 ms and reserved 3.9 MB of typed buffers. A batch of 100,000 bilinear value/color writes took a median 16.5 ms and p90 18.3 ms. Producing a projected 640 × 320 RGBA image took a median 51.6 ms and p90 150.6 ms, using 819,200 bytes of output storage. The tail includes environment/GC variability. This measures numerical CPU work; Canvas encoding, browser paint, GPU, JavaScript object memory and mobile interaction require separate measurements.
+
+### Optional visual smoothing
+
+Pass `blur` to `renderHeatmapImage` or `createHeatmapOverlay` to smooth the colors of an interpolated image. Its range is zero through eight logical view pixels. The effective integer radius rounds `blur × resolution` to the nearest image pixel. With zero blur, the image uses the numeric palette directly.
+
+Smoothing leaves the original cell values, sampled scalar buffer and alpha mask intact. Empty cells, clipped horizons, inset boundaries and hidden classes retain their transparent pixels. Two linear passes use a temporary four-byte buffer per output pixel. Work and memory budgets account for that buffer and both passes before rendering. The pass can yield or cancel between bounded batches. Live and exported images share the same accepted bytes.
+
+`preparePlanarHeatmapLayer`, available through `@neural-maps/web/heatmap`, is the rectangular XY alternative for a planar map. It uses the same normal area rendering, picking and export as planar geometry. Geographic interpolation still takes a geographic grid.

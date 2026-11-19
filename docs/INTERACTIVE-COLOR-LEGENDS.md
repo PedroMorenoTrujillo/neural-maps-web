@@ -64,3 +64,15 @@ The cursor is ephemeral DOM state. SVG/map/bitmap exports retain accepted class 
 `tests/color-legend-interaction.test.mjs` exercises automatic/controlled commands, first-match boundaries, full hidden-state proposals, source/domain preservation, static SVG styling, unsafe-input rollback, pagination/focus, zero/log/reversed/constant feedback, independent color metrics and inset scope, absent route measurements, eligible clusters, SVG/Canvas/WebGL source streams, stale-state cleanup, touch and reduced motion. Canvas/GPU calls in these Node DOM tests use renderer mocks; they are not physical-device, GPU/FPS or browser certification.
 
 Shared-axis ownership/extremes, series-legend grouping and broader hover/selected/inactive entity styles remain separate work. The optional interpolation owner follows both source-cell eligibility and the original palette mask on derived pixels, including when image colors use a different palette. See HEATMAP-COLOR-VISIBILITY.md for image keys, sampling, cancellation and export readiness; typed-buffer tests do not certify physical-device graphics performance.
+
+### Multiple color axes and source categories
+
+A region scale belongs to the source map. Prepared areas, tiles, points, bubbles and routes can each declare an independent color scale. Use `colorLegend.regions` for the source axis and `colorLegend.layers[layerId]` for a layer axis. Set `title`, `tickValues`, `tickCount`, `formatValue` or `orientation` per axis. Each axis inherits the enclosing legend options for settings it omits. A scene can show a horizontal logarithmic map axis and a vertical reversed point axis together. Each independently prepared layer retains its own domain and classes. To coordinate domains for several layers, give their preparations the same explicit domain.
+
+`prepareCategoricalAreaLayer` binds a source geometry property to named class rows. A categorical layer can show its legend without a numeric observation. Hover indicates the original category label, and focus exposes the source properties and applied observation in the tooltip context. The numeric class index identifies only the legend row. The category property and measurement remain independently available to the application.
+
+Use `tooling/verify-color-fields-browser.mjs` for the Chromium acceptance covering multiple rendered axes, labels and class selection, a planar heatmap with fractional cells, and geographic heatmap clipping, original-cell interaction and live/exported image decoding.
+
+### Tile states
+
+Set `appearance.tileHover: {}` for a theme-colored outline around the hovered or focused tile. `stroke` and `strokeWidth` customize the outline. It follows the camera-transformed cell from the accepted frame and clears on focus leave, gesture, camera change or layer replacement. Select tiles with the existing selection owner to retain an outline in exported SVG. Focusing a tile keeps labels, values and the axis for its own layer.

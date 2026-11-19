@@ -17,22 +17,28 @@ export function createPointHover(root:HTMLElement){
     active=undefined;
   }
   function update(frame:MapFrame,item:MapItemContext|undefined){
-    const style=getFrameMapAppearance(frame).pointHover;
-    if(!style||!item||(item.kind!=='point'&&item.kind!=='bubble'&&item.kind!=='cluster')||!item.layerId){clear();return;}
+    if(!item?.layerId){clear();return;}
+    const tile=item.kind==='tile',appearance=getFrameMapAppearance(frame);
+    const style=tile?appearance.tileHover:appearance.pointHover;
+    if(!style||(!tile&&item.kind!=='point'&&item.kind!=='bubble'&&item.kind!=='cluster')){clear();return;}
     const view=getMapViewTargets(root,item.viewId);
     const geometry=view?.foreground?.querySelector('[data-map-overlay-geometry]');
     if(!view||!geometry){clear();return;}
     if(activeFrame===frame&&active?.id===item.id&&active.layerId===item.layerId&&active.viewId===item.viewId&&active.kind===item.kind&&group?.parentNode===geometry)return;
-    // The interaction context uses root pixels. The overlay uses pixels local to its view.
-    const point=getMapPoint(view.frame,item.layerId,item.id,'main');
-    if(!point||point.radius<=0||(point.count>1)!==(item.kind==='cluster')){clear();return;}
-    const outline=pointOutline(point,style.padding);
+    // Tile contexts already carry camera-transformed geometry in the main view.
+    // Points in an inset need the original local glyph rather than root pixels.
+    const outline=tile
+      ? {tag:'path',attributes:{d:item.tile.path,'fill-rule':'evenodd'}}
+      : pointGeometry(view.frame,item.layerId,item.id,item.kind,appearance.pointHover!.padding);
+    if(!outline){clear();return;}
     group??=root.ownerDocument.createElementNS(ns,'g');
     let shape=group.firstElementChild;
     if(shape?.localName!==outline.tag){
       shape=root.ownerDocument.createElementNS(ns,outline.tag);
       group.replaceChildren(shape);
     }
+    // A transformed vector point and a tile can both reuse this path node.
+    if(tile)shape.removeAttribute('transform');
     for(const [key,value] of Object.entries(outline.attributes))shape.setAttribute(key,value);
     shape.setAttribute('fill','none');
     shape.setAttribute('stroke',style.stroke);
@@ -41,13 +47,20 @@ export function createPointHover(root:HTMLElement){
     shape.setAttribute('vector-effect','non-scaling-stroke');
     group.setAttribute('aria-hidden','true');
     group.setAttribute('pointer-events','none');
-    group.setAttribute('data-point-hover',item.id);
-    group.setAttribute('data-point-hover-layer',item.layerId);
-    group.setAttribute('data-point-hover-view',item.viewId);
+    const kind=tile?'tile':'point',previous=tile?'point':'tile';
+    for(const suffix of ['', '-layer', '-view'])group.removeAttribute('data-'+previous+'-hover'+suffix);
+    group.setAttribute('data-'+kind+'-hover',item.id);
+    group.setAttribute('data-'+kind+'-hover-layer',item.layerId);
+    group.setAttribute('data-'+kind+'-hover-view',item.viewId);
     // Keep annotations and selection above transient hover.
     if(group.parentNode!==geometry)geometry.prepend(group);
     activeFrame=frame;
     active=item;
   }
   return {clear,update,repaint(frame:MapFrame){if(activeFrame!==frame)clear();else update(frame,active);}};
+}
+
+function pointGeometry(frame:MapFrame,layerId:string,id:string,kind:MapItemContext['kind'],padding:number){
+  const point=getMapPoint(frame,layerId,id,'main');
+  return point&&point.radius>0&&(point.count>1)===(kind==='cluster')?pointOutline(point,padding):undefined;
 }

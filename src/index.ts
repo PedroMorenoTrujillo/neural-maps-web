@@ -6,6 +6,7 @@ export type {MapNavigationButton,MapNavigationOptions,ResolvedMapNavigation} fro
 export type {MapEvent,MapEventType,MapEventDetail,MapEventSubscription,MapEventDiagnostic} from './events.js';
 export type * from './types.js';
 export type * from '@neural-maps/core';
+export {prepareCategoricalAreaLayer,getAreaLayerCategories,getAreaLayerCategoryIndex,preparePlanarHeatmapLayer} from '@neural-maps/core';
 export {preparePointImage,isPreparedPointImage} from '@neural-maps/core';
 export {createPointImageResources,isPointImageResources} from './point-image-resources.js';
 export {getPointImageDefinitions,getPointImageGlyph} from './point-image-svg.js';

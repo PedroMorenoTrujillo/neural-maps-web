@@ -18,7 +18,7 @@ const entries={
  motion:['createMapMotion','createMapClusterMotion'],
  responsive:['createMapResponsive'],
  composition:['prepareMapAnchor','resolveMapAnchor','createMapComposition','createNeuralChartsComposition'],
- heatmap:['prepareGeoHeatmapLayer','prepareHeatmapGrid','prepareHeatmapLayerGrid','exportHeatmapGridBuffers','createHeatmapSampler','sampleHeatmapGrid','createHeatmapColorSampler','renderHeatmapImage','sampleHeatmapPixel','encodeHeatmapImage','serializeHeatmapImage','createHeatmapOverlay'],
+ heatmap:['prepareGeoHeatmapLayer','preparePlanarHeatmapLayer','prepareHeatmapGrid','prepareHeatmapLayerGrid','exportHeatmapGridBuffers','createHeatmapSampler','sampleHeatmapGrid','createHeatmapColorSampler','renderHeatmapImage','sampleHeatmapPixel','encodeHeatmapImage','serializeHeatmapImage','createHeatmapOverlay'],
  accessibility:['createMapAccessibility'],
  ssr:['planWebMap','renderMapSvg','pointSymbolPath','getMapLabels','getColorLegends','colorLegendViewport','renderColorLegendsSvg','getMapAnnotations','getBubbleLegends','bubbleLegendViewport','renderBubbleLegendsSvg','getPatternDefinitions','getFrameMapPatterns','getFramePatternFill','getFrameMapAppearance','resolveRegionStyle','mapCreditItems','isPointImageResources','getPointImageDefinitions','getPointImageGlyph'],
 };

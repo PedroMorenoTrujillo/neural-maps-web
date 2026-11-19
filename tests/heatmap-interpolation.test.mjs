@@ -41,3 +41,23 @@ test('asynchronous rendering snapshots output flags and its original cancellatio
 test('source filters mask original cell footprints without changing retained grid data or inventing IDs',async()=>{
  const sourceIds=['east'],image=unwrap(await renderHeatmapImage(frame,grid,{...fast,sourceIds})),sampler=unwrap(createHeatmapSampler(grid,{sourceIds}));assert.equal(image.bufferBytes,64*64*4+grid.cells.length);assert(image.sampledCount>0);for(let row=0;row<image.height;row++)for(let column=0;column<image.width;column++)if(image.rgba[(row*image.width+column)*4+3])assert.equal(sampler.sourceIndexAt(pixelToLonLat(frame,column+.5,row+.5,'main')),1);assert.equal(grid.cells.length,4);assert.equal((await renderHeatmapImage(frame,grid,{...fast,sourceIds:['not-original']})).status,'invalid');
 });
+
+test('visual blur smooths colors while retaining scalar pixels, alpha masks and cancellation',async()=>{
+ const options={...fast,resolution:1,includeValues:true,method:'nearest'};
+ const exact=unwrap(await renderHeatmapImage(frame,grid,options));
+ const smooth=unwrap(await renderHeatmapImage(frame,grid,{...options,blur:3}));
+ assert.notDeepEqual(smooth.rgba,exact.rgba);
+ assert.deepEqual([...smooth.rgba.filter((_,index)=>index%4===3)],[...exact.rgba.filter((_,index)=>index%4===3)]);
+ assert.deepEqual(smooth.values,exact.values);
+ assert.equal(smooth.source,exact.source);
+ assert.equal(smooth.sampledCount,exact.sampledCount);
+ assert.equal((await renderHeatmapImage(frame,grid,{...options,blur:3,maxBufferBytes:exact.bufferBytes})).diagnostic.code,'HEATMAP_IMAGE_BUDGET');
+ assert.equal((await renderHeatmapImage(frame,grid,{...options,blur:3,maxWork:exact.width*exact.height})).diagnostic.code,'HEATMAP_WORK_BUDGET');
+ const abort=new AbortController();
+ let rowsReady=false;
+ const aborted=await renderHeatmapImage(frame,grid,{...options,blur:3,chunkRows:8,signal:abort.signal,
+  onProgress({completedRows,totalRows}){rowsReady=completedRows===totalRows;},
+  yieldControl:async()=>{if(rowsReady)abort.abort();},
+ });
+ assert.equal(aborted.diagnostic.code,'HEATMAP_RENDER_CANCELLED');
+});
