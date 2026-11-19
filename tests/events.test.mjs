@@ -130,10 +130,10 @@ test('controlled inset and area proposals leave the accepted scene intact even w
   const {map}=mount({
     selectedArea:null,areaLayers:[areas],insets:[{id:'detail',featureIds:['original'],viewport:{x:60,y:55,width:35,height:40},camera:home}],
     onEventError:error=>diagnostics.push(error),
-    onInsetCameraChange(){throw Error('consumer error');},
     onAreaSelect(){throw Error('consumer error');},
   });
   map.subscribe(event=>changes.push(event),{types:['camera','selection']});
+  map.subscribe(()=>{throw Error('observer error');},{types:['camera']});
   const previous=map.getFrame(),proposal={zoom:2,panX:0,panY:0};
   assert.equal(map.setInsetCamera('detail',proposal).status,'ok');
   map.selectArea('regions','original','detail');
