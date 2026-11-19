@@ -13,6 +13,8 @@ const labels: MapLabelOptions = {
 
 A format can use `name`, `value`, `id`, `kind`, `layerId`, `viewId`, `availability` and shallow scalar `properties.foo` tokens. Zero prints as `0`, explicit null as `null` and missing measurements as empty text. Cluster values are computed aggregates. Unknown tokens stay literal. Own scalar metadata is interpolated as text and trimmed to the 4,096-character label budget. A format takes precedence over the formatter. Set `format: false` in a more specific rule to use a formatter instead. The existing entity resolver can supply explicit text or rich runs.
 
+For text-only markers, set the ordinary point radius to zero and enable `showWithoutGlyph` in its label rule. Per-entity styles can still choose text, font, alignment and offset. A measured bubble filtered by its size threshold keeps its label hidden. Labels do not intercept pointer events. Use an interactive label annotation when the text itself needs an activation target.
+
 Automatic contrast uses the planned base fill and opacity over the map background to choose black or white text and the opposite halo. Explicit colors take precedence. Patterns, raster images, displaced labels and alpha blending can mix backgrounds. For those cases, use a visible halo or application-selected text and halo colors. Scene collision continues to use configurable host metrics or deterministic estimates, with crop and connector decisions recorded in the placed label.
 
 ```ts

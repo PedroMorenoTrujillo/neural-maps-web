@@ -11,7 +11,7 @@ const invalid=(message:string,path='options.labels'):MapResult<never>=>({status:
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 const cache=new WeakMap<MapFrame,{labels:MapOptions['labels'];show:boolean|undefined;viewId:string;appearance:ResolvedMapAppearance;view:ViewContext;result:MapResult<MapLabelScene>}[]>();
 const prepared=new WeakSet<object>(),preparedInputs=new WeakMap<object,MapLabelOptions>();
-const styleFields=['enabled','fontSize','lineHeight','color','haloColor','haloWidth','fontFamily','fontWeight','fontStyle','positions','offset','distance','priority','formatter','format','contrast','rotation','align','verticalAlign','connector'] as const;
+const styleFields=['enabled','fontSize','lineHeight','color','haloColor','haloWidth','fontFamily','fontWeight','fontStyle','positions','offset','distance','priority','formatter','format','contrast','showWithoutGlyph','rotation','align','verticalAlign','connector'] as const;
 const configFields=[...styleFields,'kinds','layers','maxCandidates','maxLabels','padding','allowOverlap','allowOutside','measureText','units','resolve','maxVisits','maxComparisons','maxTextCharacters','maxTextRuns'] as const;
 const accepted=new WeakMap<MapFrame,Map<string,MapResult<MapLabelScene>>>();
 interface ViewContext {readonly scale:number;readonly x:number;readonly y:number;readonly shape?:'rectangle'|'ellipse'|'polygon';readonly field?:readonly XY[];readonly occluders?:readonly LabelField[];}
@@ -40,6 +40,7 @@ function checkLabels(config:MapLabelOptions):MapResult<true>{
   if(r.enabled!==undefined&&typeof r.enabled!=='boolean'||r.fontSize!==undefined&&(!finite(r.fontSize)||r.fontSize<1||r.fontSize>256)||r.lineHeight!==undefined&&(!finite(r.lineHeight)||r.lineHeight<1||r.lineHeight>512)||r.haloWidth!==undefined&&(!finite(r.haloWidth)||r.haloWidth<0||r.haloWidth>32)||r.offset!==undefined&&(!finite(r.offset.x)||!finite(r.offset.y)||Math.abs(r.offset.x)>1e6||Math.abs(r.offset.y)>1e6)||r.distance!==undefined&&(!finite(r.distance)||r.distance<0||r.distance>10000)||r.priority!==undefined&&typeof r.priority!=='function'&&!finite(r.priority)||r.formatter!==undefined&&typeof r.formatter!=='function'||r.rotation!==undefined&&!finite(r.rotation)||r.align!==undefined&&!['left','center','right'].includes(r.align)||r.verticalAlign!==undefined&&!['top','middle','bottom'].includes(r.verticalAlign)||r.fontWeight!==undefined&&!['normal','bold'].includes(r.fontWeight)||r.fontStyle!==undefined&&!['normal','italic'].includes(r.fontStyle))return invalid('Invalid label style, formatter or positioning.');
   if(r.format!==undefined&&r.format!==false&&(typeof r.format!=='string'||r.format.length>4096))return invalid('Expected a label format up to 4096 characters or false.');
   if(r.contrast!==undefined&&r.contrast!=='auto')return invalid('Expected automatic label contrast.');
+  if(r.showWithoutGlyph!==undefined&&typeof r.showWithoutGlyph!=='boolean')return invalid('Expected a boolean for text-only point labels.');
   for(const key of['color','haloColor']as const)if(r[key]!==undefined&&!hex(r[key]))return invalid('Label colors must be hexadecimal.');if(r.fontFamily!==undefined&&(typeof r.fontFamily!=='string'||r.fontFamily.length>256||/[\u0000-\u001f\u007f]/.test(r.fontFamily)))return invalid('Invalid label font family.');
   if(r.positions!==undefined&&(!r.positions.length||r.positions.some(p=>!['center','above','below','left','right'].includes(p))))return invalid('Invalid label positions.');
   if(r.connector){const c=r.connector;if(c.stroke!==undefined&&!hex(c.stroke)||c.strokeWidth!==undefined&&(!finite(c.strokeWidth)||c.strokeWidth<0||c.strokeWidth>32)||[c.gap,c.minLength].some(v=>v!==undefined&&(!finite(v)||v<0||v>10000))||c.dash?.some(v=>!finite(v)||v<0||v>100))return invalid('Invalid label connector.');}
@@ -90,7 +91,16 @@ function calculateLabels(frame:MapFrame,options:MapOptions,viewId:string,view:Vi
     if(rule('region'))for(const f of frame.baseFeatures){if(capped)break;add(regionItem(f,viewId),f.anchor?pixel(f.anchor):undefined,f.bounds?Math.sqrt(Math.max(0,(f.bounds.right-f.bounds.left)*(f.bounds.bottom-f.bounds.top)))*t.scale:0);}
     for(const layer of frame.areaLayers){if(!rule('area',layer.id))continue;for(const f of layer.features){if(capped)break;add(regionItem(f,viewId,layer.id),f.anchor?pixel(f.anchor):undefined,200);}}
     for(const layer of frame.tileLayers){if(!rule('tile',layer.id))continue;for(const tile of layer.points){if(capped)break;add(tileItem(tile,viewId),pixel(tile),300);}}
-    for(const layer of frame.pointLayers){if(!rule('point',layer.id)&&!rule('bubble',layer.id)&&!rule('cluster',layer.id))continue;for(let i=0;i<layer.drawCount;i++){if(scanned>=limit){capped=true;break;}const p=getVisiblePointAt(layer,i)!;if(p.radius>0)add(pointItem(p,layer.type,viewId,options),p,1000+p.radius+(p.count>1?1000:0),p.radius+4);}}
+    for(const layer of frame.pointLayers){
+      const pointRule=rule(layer.type,layer.id);
+      if(!pointRule&&!rule('cluster',layer.id))continue;
+      for(let i=0;i<layer.drawCount;i++){
+        if(scanned>=limit){capped=true;break;}
+        const p=getVisiblePointAt(layer,i)!;
+        const textOnly=layer.type==='point'&&p.count===1&&pointRule?.showWithoutGlyph===true;
+        if(p.radius>0||textOnly)add(pointItem(p,layer.type,viewId,options),p,1000+p.radius+(p.count>1?1000:0),p.radius+4);
+      }
+    }
     for(const layer of frame.routeLayers){if(!rule('route',layer.id))continue;for(const route of layer.routes){if(capped)break;if(route.width>0)add(routeItem(route,viewId,options),routeAnchor(route),100);}}
     if(rule('marker'))for(const marker of frame.markers){if(capped)break;add(markerItem(marker,viewId),marker,1500,10);}
   }catch(error){return invalid(error instanceof Error?error.message:'Label formatter failed.');}

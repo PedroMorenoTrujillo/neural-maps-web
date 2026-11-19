@@ -90,3 +90,30 @@ test('auto contrast follows the painted solid fill and retains explicit color, h
  assert.equal(read().find(label=>label.context.id==='land').text,'Own text');
  for(const label of read())assert.deepEqual([label.color,label.haloColor],['#123456','#fedcba']);
 });
+
+test('text-only and individually styled point markers keep original IDs and omit labels for filtered bubbles',t=>{
+ const points=unwrap(preparePointLayer([
+   {id:'words',name:'Point without glyph',coordinate:[-2,0],radius:0,value:0},
+   {id:'symbol',name:'Point with glyph',coordinate:[2,1],radius:7,value:4},
+ ],{id:'cities'}));
+ const bubbles=unwrap(preparePointLayer([
+   {id:'filtered',coordinate:[1,2],value:2},
+ ],{id:'sizes',type:'bubble',sizeThreshold:5,negativePolicy:'hide'}));
+ const {map,host}=setup(t,{pointLayers:[points,bubbles],labels:{
+   kinds:{region:false,point:{format:'{name}',showWithoutGlyph:true},bubble:{showWithoutGlyph:true}},
+   allowOverlap:true,
+   resolve:context=>context.id==='words'?{color:'#123456',fontSize:14,rotation:15,align:'left'}:undefined,
+ }});
+ const scene=unwrap(getMapLabels(map.getFrame()));
+ assert.deepEqual(scene.labels.map(label=>label.context.id).sort(),['symbol','words']);
+ const words=scene.labels.find(label=>label.context.id==='words');
+ assert.equal(words.context.sourceValue,0);
+ assert.deepEqual([words.color,words.fontSize,words.rotation,words.align],['#123456',14,15,'left']);
+ assert(!host.querySelector('[data-point="words"]'));
+ assert(host.querySelector('[data-point="symbol"]'));
+ assert(!host.querySelector('[data-point="filtered"]'));
+ const output=parseHTML(map.exportSvg()).document;
+ assert([...output.querySelectorAll('text[data-map-label]')].some(node=>node.textContent==='Point without glyph'));
+ assert(!output.querySelector('[data-point="words"],[data-point="filtered"]'));
+ assert.deepEqual(points.points.map(point=>point.id),['words','symbol']);
+});
