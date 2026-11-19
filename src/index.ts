@@ -32,6 +32,8 @@ export {planMapImageExport,exportMapImage,exportMapPdf} from './image-export.js'
 export type {MapImageExportOptions,MapImageExportPlan,MapPdfExportOptions} from './image-export.js';
 export {createMapPresentation} from './presentation.js';
 export type {MapPresentationOptions,MapPresentationState,MapPresentation} from './presentation.js';
+export {createMapExportActions} from './export-actions.js';
+export type {MapExportAction,MapExportActions,MapExportActionsOptions,MapExportArtifact,MapExportActionContext} from './export-actions.js';
 
 export {getBubbleLegends,bubbleLegendViewport} from './bubble-legends.js';
 export type * from './bubble-legends.js';

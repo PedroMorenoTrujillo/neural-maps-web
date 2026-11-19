@@ -41,3 +41,30 @@ test('PDF embeds one JPEG with accurate byte offsets, Unicode metadata and stabl
  const start=Number(text.match(/startxref\n(\d+)/)[1]);assert.equal(new TextDecoder().decode(bytes.slice(start,start+4)),'xref');const lines=text.slice(start).split('\n');for(let id=1;id<=6;id++){const offset=Number(lines[id+2].slice(0,10));assert.equal(new TextDecoder().decode(bytes.slice(offset,offset+7)),id+' 0 obj');}
  assert.equal((await exportMapPdf(s.map,{title:'x'.repeat(1001)})).status,'invalid');
 });
+
+test('destroying a map during tile preparation aborts held image loads before SVG encoding',async t=>{
+  const s=setup(t),held=deferred();
+  s.frame.rasterLayers=[{tiles:[{url:'/tiles/held.png'}]}];
+  s.setDecode(()=>held.promise);
+  const pending=exportMapImage(s.map);
+  assert.equal(s.images[0].src,'/tiles/held.png');
+  s.map.destroy();
+  assert.equal((await pending).diagnostic.code,'MAP_DESTROYED');
+  assert.equal(s.images[0].src,'');
+  assert.equal(s.canvases.length,0);
+  assert.equal(s.urls.length,0);
+  held.resolve();
+});
+
+test('a visible heading reserves an output strip and leaves the map aspect ratio intact',()=>{
+  const frame={width:400,height:200};
+  const plan=unwrap(planMapImageExport(frame,{width:400,height:260,scale:2,heading:'Title Ω <literal>'}));
+  assert.equal(plan.heading,'Title Ω <literal>');
+  assert.equal(plan.headingHeight,64);
+  assert.equal(plan.drawWidth/plan.drawHeight,2);
+  assert(plan.y>=plan.headingHeight);
+  for(const heading of ['',42,'two\nlines','x'.repeat(257)]){
+    assert.equal(planMapImageExport(frame,{heading}).diagnostic.code,'INVALID_IMAGE_HEADING');
+  }
+  assert.equal(planMapImageExport(frame,{heading:'Title',width:30,height:30,scale:1}).diagnostic.code,'INVALID_IMAGE_HEADING');
+});

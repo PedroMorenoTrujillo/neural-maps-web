@@ -21,6 +21,24 @@ test('PNG raster preparation embeds CORS-loaded images once and releases tempora
 });
 test('custom raster placement keeps each provider in its exact ordered slot and remains geometrically hit-through',()=>{const {host}=setup(),a=layer('/a/{z}/{x}/{y}.png','a'),b=layer('/b/{z}/{x}/{y}.png','b'),map=unwrap(createMap(host,data,{projection:'mercator',rasterLayers:[a,b],layerOrder:[{target:{kind:'raster',layerId:'a'},zIndex:2},{target:{kind:'raster',layerId:'b'},zIndex:-1}]}));try{assert.deepEqual([...host.querySelectorAll('[data-raster-layer]')].map(node=>node.getAttribute('data-raster-layer')),['b','a']);for(const node of host.querySelectorAll('[data-raster-layer]'))assert.equal(node.closest('[data-map-slot-kind]').getAttribute('data-map-slot-layer'),node.getAttribute('data-raster-layer'));const parsed=parseHTML(map.exportSvg()).document;assert.deepEqual([...parsed.querySelectorAll('[data-raster-layer]')].map(node=>node.getAttribute('data-raster-layer')),['b','a']);map.zoomBy(1.1);assert.deepEqual([...host.querySelectorAll('[data-raster-layer]')].map(node=>node.getAttribute('data-raster-layer')),['b','a']);}finally{map.destroy();}});
 
+test('a raster exceeding the decoded dimension budget is rejected before canvas allocation',async()=>{
+  const {document}=setup();
+  const frame=unwrap(planWebMap(data,{projection:'mercator',rasterLayers:[layer()]}));
+  const svg=unwrap(renderMapSvg(data,{projection:'mercator',rasterLayers:[layer()]}));
+  const images=[];
+  class OversizeImage{
+    naturalWidth=8192;
+    naturalHeight=256;
+    constructor(){images.push(this);}
+    async decode(){}
+    removeAttribute(name){if(name==='src')this.src='';}
+  }
+  document.createElement=()=>{throw Error('Should not allocate an export canvas.');};
+  await assert.rejects(inlineRasterSvg(svg,frame,document,{Image:OversizeImage,setTimeout,clearTimeout}),error=>error.diagnostic?.code==='RASTER_EXPORT_BUDGET');
+  assert(images.length>0);
+  assert(images.every(image=>image.src===''));
+});
+
 test('one ready raster level follows zoom, stays during errors, and can return without fresh nodes',()=>{
   const {host,window}=setup(),prepared=layer(),events=[];
   const map=unwrap(createMap(host,data,{

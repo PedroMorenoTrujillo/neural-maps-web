@@ -1,5 +1,6 @@
 import type {MapFrame,RasterTile} from '@neural-maps/core';
 import type {MapOptions} from './types.js';
+import {MapRenderError} from './svg-budget.js';
 type TileStatus='loading'|'loaded'|'error';
 interface Entry {
   readonly node:SVGImageElement;
@@ -222,13 +223,83 @@ export function rasterRenderer(){
   }};
 }
 /** External raster images must be embedded before an SVG can be rasterized safely. */
-export async function inlineRasterSvg(svg:string,frame:MapFrame,document:Document,window:Window&typeof globalThis):Promise<string>{
-  const urls=[...new Set(frame.rasterLayers.flatMap(layer=>layer.tiles.map(t=>t.url)))];if(!urls.length)return svg;
-  const embedded=new Map<string,string>();let cursor=0,failure:unknown;
-  await Promise.all(Array.from({length:Math.min(6,urls.length)},async()=>{while(cursor<urls.length&&!failure){const url=urls[cursor++]!,image=new window.Image();image.crossOrigin='anonymous';image.src=url;let timer:number|undefined;
-    try{await Promise.race([image.decode(),new Promise<never>((_,reject)=>{timer=window.setTimeout(()=>reject(Error('Raster image timed out.')),15000);})]);
-      const canvas=document.createElement('canvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;try{const context=canvas.getContext('2d');if(!context)throw Error('Canvas export is unavailable.');context.drawImage(image,0,0);embedded.set(url,canvas.toDataURL('image/png'));}finally{canvas.width=0;canvas.height=0;}
-    }catch(error){failure??=Error('Cannot export raster tile '+url+': the provider must allow CORS and the image must load.',{cause:error});}finally{if(timer!==undefined)window.clearTimeout(timer);image.removeAttribute('src');}
-  }}));if(failure)throw failure;
-  const surface=document.createElement('div');surface.innerHTML=svg;for(const node of surface.querySelectorAll('image[data-raster-tile]')){const url=node.getAttribute('href')!,data=embedded.get(url);if(data)node.setAttribute('href',data);}return surface.innerHTML;
+export async function inlineRasterSvg(
+  svg:string, frame:MapFrame, document:Document, window:Window&typeof globalThis, signal?:AbortSignal,
+):Promise<string>{
+  const requests=new Map<string,number>();
+  for(const view of [frame,...(frame.insets??[]).map(inset=>inset.frame)]){
+    for(const layer of view.rasterLayers){
+      for(const tile of layer.tiles)requests.set(tile.url,(requests.get(tile.url)??0)+1);
+    }
+  }
+  if(signal?.aborted)throw signal.reason;
+  if(!requests.size)return svg;
+  const urls=[...requests.keys()],embedded=new Map<string,string>();
+  const cancel=new AbortController();
+  const abort=()=>cancel.abort(signal?.reason);
+  signal?.addEventListener('abort',abort,{once:true});
+  let cursor=0,pixels=0,characters=svg.length;
+  const budgetError=()=>new MapRenderError(
+    'RASTER_EXPORT_BUDGET','Visible raster tiles exceed the export pixel or encoded size limit.','rasterLayers',
+  );
+  try{
+    await Promise.all(Array.from({length:Math.min(6,urls.length)},async()=>{
+      while(cursor<urls.length&&!cancel.signal.aborted){
+        const url=urls[cursor++]!;
+        const image=new window.Image();
+        let timer:number|undefined;
+        let onAbort=()=>{};
+        try{
+          image.crossOrigin='anonymous';
+          image.src=url;
+          await Promise.race([
+            image.decode(),
+            new Promise<never>((_,reject)=>{
+              onAbort=()=>reject(cancel.signal.reason);
+              cancel.signal.addEventListener('abort',onAbort,{once:true});
+              if(cancel.signal.aborted)onAbort();
+              timer=window.setTimeout(()=>reject(Error('Raster image timed out.')),15000);
+            }),
+          ]);
+          if(cancel.signal.aborted)throw cancel.signal.reason;
+          const width=image.naturalWidth,height=image.naturalHeight;
+          pixels+=width*height;
+          if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>4096||height>4096||pixels>33_554_432)throw budgetError();
+          const canvas=document.createElement('canvas');
+          canvas.width=width;
+          canvas.height=height;
+          try{
+            const context=canvas.getContext('2d');
+            if(!context)throw Error('Canvas export is unavailable.');
+            context.drawImage(image,0,0);
+            const data=canvas.toDataURL('image/png');
+            if(!data.startsWith('data:image/png;base64,'))throw Error('Raster tile PNG encoding failed.');
+            characters+=data.length*requests.get(url)!;
+            if(characters>64_000_000)throw budgetError();
+            embedded.set(url,data);
+          }finally{
+            canvas.width=0;
+            canvas.height=0;
+          }
+        }catch(error){
+          cancel.abort(error instanceof MapRenderError?error:Error('Cannot export raster tiles: the provider must allow CORS and all visible images must load.',{cause:error}));
+        }finally{
+          cancel.signal.removeEventListener('abort',onAbort);
+          if(timer!==undefined)window.clearTimeout(timer);
+          image.removeAttribute('src');
+        }
+      }
+    }));
+    if(cancel.signal.aborted)throw cancel.signal.reason;
+    const surface=document.createElement('div');
+    surface.innerHTML=svg;
+    for(const node of surface.querySelectorAll('image[data-raster-tile]')){
+      const data=embedded.get(node.getAttribute('href')!);
+      if(!data)throw Error('An exported raster tile does not belong to the captured scene.');
+      node.setAttribute('href',data);
+    }
+    return surface.innerHTML;
+  }finally{
+    signal?.removeEventListener('abort',abort);
+  }
 }

@@ -3,17 +3,23 @@ import type {MapController} from './types.js';
 import {inlineRasterSvg} from './raster.js';
 import {bitmapExportSvg} from './bitmap-export-source.js';
 import {MapRenderError} from './svg-budget.js';
+import {getFrameMapAppearance} from './appearance.js';
 
 export interface MapImageExportOptions {
   readonly type?:'image/png'|'image/jpeg'|'image/webp';
   /** Logical output size. A single dimension keeps the current map's aspect ratio. */
   readonly width?:number;readonly height?:number;readonly scale?:number;
   readonly quality?:number;readonly background?:string;
+  /** Draws a literal heading in a reserved strip above the map. */
+  readonly heading?:string;
+  /** Cancels decoding, raster preparation or browser encoding. */
+  readonly signal?:AbortSignal;
 }
 export interface MapImageExportPlan {
   readonly type:'image/png'|'image/jpeg'|'image/webp';readonly width:number;readonly height:number;
   readonly x:number;readonly y:number;readonly drawWidth:number;readonly drawHeight:number;
   readonly quality:number;readonly background:string;
+  readonly heading?:string;readonly headingHeight?:number;
 }
 const fail=(code:string,message:string):MapResult<never>=>({status:'invalid',diagnostic:{code,message,path:'imageExport'}});
 const ok=<T>(value:T):MapResult<T>=>({status:'ok',value});
@@ -30,8 +36,17 @@ export function planMapImageExport(frame:Pick<MapFrame,'width'|'height'>,options
   if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>8192||height>8192||width*height>16_777_216)return fail('IMAGE_EXPORT_BUDGET','Output must fit 8192 pixels per side and 16,777,216 total pixels.');
   const background=options.background??(type==='image/jpeg'?'#ffffff':'transparent');
   if(typeof background!=='string'||!(background==='transparent'||/^#[\da-f]{6}$/i.test(background))||type==='image/jpeg'&&background==='transparent')return fail('INVALID_IMAGE_BACKGROUND','Background must be a six-digit hex color; PNG/WebP also accept transparent.');
-  const ratio=Math.min(width/frame.width,height/frame.height),drawWidth=frame.width*ratio,drawHeight=frame.height*ratio;
-  return ok(Object.freeze({type,width,height,x:(width-drawWidth)/2,y:(height-drawHeight)/2,drawWidth,drawHeight,quality,background}));
+  const heading=options.heading;
+  if(heading!==undefined&&(typeof heading!=='string'||!heading.trim()||heading.length>256||/[\r\n]/.test(heading)))return fail('INVALID_IMAGE_HEADING','Expected a nonempty, single-line export heading of at most 256 characters.');
+  const headingHeight=heading===undefined?0:Math.max(1,Math.round(32*scale));
+  if(headingHeight>height/2||headingHeight>width)return fail('INVALID_IMAGE_HEADING','Output is too small to include a heading.');
+  const mapHeight=height-headingHeight;
+  const ratio=Math.min(width/frame.width,mapHeight/frame.height),drawWidth=frame.width*ratio,drawHeight=frame.height*ratio;
+  return ok(Object.freeze({
+    type,width,height,x:(width-drawWidth)/2,y:headingHeight+(mapHeight-drawHeight)/2,
+    drawWidth,drawHeight,quality,background,
+    ...(heading===undefined?{}:{heading,headingHeight}),
+  }));
 }
 
 /** Rasterizes a captured complete SVG, including insets, labels, annotations and current legend pages. */
@@ -39,31 +54,54 @@ export async function exportMapImage(controller:MapController,options:MapImageEx
   if(controller.isDestroyed())return fail('MAP_DESTROYED','Map was destroyed.');
   const frame=controller.getFrame(),planned=planMapImageExport(frame,options);if(planned.status==='invalid')return planned;
   const plan=planned.value,root=controller.getElement(),document=root.ownerDocument,window=document.defaultView;
+  const headingAppearance=plan.heading===undefined?undefined:getFrameMapAppearance(frame,controller.captureState().options);
   if(!window)return fail('IMAGE_EXPORT_UNAVAILABLE','Image export requires a browser document.');
   let canvas:HTMLCanvasElement|undefined,image:HTMLImageElement|undefined,url:string|undefined,timer:ReturnType<typeof setTimeout>|undefined;
-  let remove=()=>{},cancelled=false,rejectCancellation:(error:Error)=>void=()=>{};
+  const rasterAbort=new AbortController();
+  let remove=()=>{},cancelled:'MAP_DESTROYED'|'IMAGE_EXPORT_CANCELLED'|undefined,rejectCancellation:(error:Error)=>void=()=>{};
   const cancellation=new Promise<never>((_,reject)=>{rejectCancellation=reject;});
   // Attach a rejection observer before registering destruction; a synchronous callback is allowed.
   void cancellation.catch(()=>{});
-  remove=controller.onDestroy(()=>{cancelled=true;rejectCancellation(Error('Map was destroyed during export.'));});
+  const signal=options.signal;
+  const cancel=(code:NonNullable<typeof cancelled>,message:string)=>{
+    if(cancelled)return;
+    cancelled=code;
+    const error=Error(message);
+    rasterAbort.abort(error);
+    rejectCancellation(error);
+  };
+  const abort=()=>cancel('IMAGE_EXPORT_CANCELLED','Image export was cancelled.');
+  if(signal!==undefined&&(!signal||typeof signal.addEventListener!=='function'||typeof signal.removeEventListener!=='function'||typeof signal.aborted!=='boolean'))return fail('INVALID_IMAGE_EXPORT','Expected an AbortSignal.');
+  if(signal?.aborted)return fail('IMAGE_EXPORT_CANCELLED','Image export was cancelled.');
+  signal?.addEventListener('abort',abort,{once:true});
+  remove=controller.onDestroy(()=>cancel('MAP_DESTROYED','Map was destroyed during export.'));
   try{
     const originalSvg=bitmapExportSvg(controller);
-    const svg=await Promise.race([inlineRasterSvg(originalSvg,frame,document,window as Window&typeof globalThis).catch(()=>{throw Error('Raster image export failed: the provider must allow CORS and all visible tiles must load.');}),cancellation]);
-    if(cancelled)throw Error('Map was destroyed during export.');
+    const svg=await inlineRasterSvg(originalSvg,frame,document,window as Window&typeof globalThis,rasterAbort.signal);
+    if(cancelled)throw rasterAbort.signal.reason;
     const objectUrls=window.URL??URL;
     url=objectUrls.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));
     image=new (window as Window&typeof globalThis).Image();image.src=url;
     await Promise.race([image.decode(),cancellation,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('SVG image decoding timed out.')),15000);})]);
-    if(cancelled)throw Error('Map was destroyed during export.');
+    if(cancelled)throw rasterAbort.signal.reason;
     canvas=document.createElement('canvas');canvas.width=plan.width;canvas.height=plan.height;
     const context=canvas.getContext('2d');if(!context)throw Error('Canvas export is unavailable.');
     if(plan.background!=='transparent'){context.fillStyle=plan.background;context.fillRect(0,0,plan.width,plan.height);}
     context.drawImage(image,plan.x,plan.y,plan.drawWidth,plan.drawHeight);
+    if(plan.heading!==undefined&&headingAppearance){
+      const height=plan.headingHeight!,padding=height*.35;
+      context.fillStyle=headingAppearance.surface;
+      context.fillRect(0,0,plan.width,height);
+      context.fillStyle=headingAppearance.textColor;
+      context.textBaseline='middle';
+      context.font='600 '+Math.max(1,height/2)+'px '+headingAppearance.fontFamily;
+      context.fillText(plan.heading,padding,height/2,plan.width-padding*2);
+    }
     const blob=await Promise.race([new Promise<Blob>((resolve,reject)=>canvas!.toBlob(value=>value?resolve(value):reject(Error('Image encoding failed.')),plan.type,plan.quality)),cancellation]);
     if(blob.type!==plan.type)return fail('IMAGE_TYPE_UNSUPPORTED','The browser did not encode the requested image format.');
     return ok(blob);
-  }catch(error){if(!cancelled&&error instanceof MapRenderError)return {status:'invalid',diagnostic:error.diagnostic};return fail(cancelled?'MAP_DESTROYED':'IMAGE_EXPORT_FAILED',error instanceof Error?error.message:'Image export failed.');}
-  finally{remove();if(timer!==undefined)clearTimeout(timer);if(image)image.removeAttribute('src');if(url)(window.URL??URL).revokeObjectURL(url);if(canvas){canvas.width=0;canvas.height=0;}}
+  }catch(error){if(!cancelled&&error instanceof MapRenderError)return {status:'invalid',diagnostic:error.diagnostic};return fail(cancelled??'IMAGE_EXPORT_FAILED',error instanceof Error?error.message:'Image export failed.');}
+  finally{remove();signal?.removeEventListener('abort',abort);if(timer!==undefined)clearTimeout(timer);if(image)image.removeAttribute('src');if(url)(window.URL??URL).revokeObjectURL(url);if(canvas){canvas.width=0;canvas.height=0;}}
 }
 
 export interface MapPdfExportOptions extends Omit<MapImageExportOptions,'type'> {readonly title?:string;}
@@ -75,6 +113,8 @@ export async function exportMapPdf(controller:MapController,options:MapPdfExport
   const title=options.title??controller.captureState().options.title??'Neural Maps',scale=options.scale??2;
   const image=await exportMapImage(controller,{...options,type:'image/jpeg'});if(image.status==='invalid')return image;
   const bytes=new Uint8Array(await image.value.arrayBuffer());
+  if(options.signal?.aborted)return fail('IMAGE_EXPORT_CANCELLED','PDF export was cancelled.');
+  if(controller.isDestroyed())return fail('MAP_DESTROYED','Map was destroyed during export.');
   return ok(encodeRasterPdf(bytes,plan.value.width,plan.value.height,title,scale));
 }
 function encodeRasterPdf(jpeg:Uint8Array,width:number,height:number,title:string,scale:number):Blob{
