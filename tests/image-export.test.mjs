@@ -37,9 +37,14 @@ test('invalid requests allocate no image, canvas or URL',async t=>{
  const s=setup(t);assert.equal((await exportMapImage(s.map,{width:10000})).diagnostic.code,'IMAGE_EXPORT_BUDGET');assert.equal(s.images.length,0);assert.equal(s.canvases.length,0);assert.equal(s.urls.length,0);
 });
 test('PDF embeds one JPEG with accurate byte offsets, Unicode metadata and stable paper size across resolution',async t=>{
- const s=setup(t),blob=unwrap(await exportMapPdf(s.map,{title:'España () / <literal>',scale:2}));assert.equal(blob.type,'application/pdf');const bytes=new Uint8Array(await blob.arrayBuffer()),text=new TextDecoder('latin1').decode(bytes);assert(text.startsWith('%PDF-1.4'));assert(text.includes('/MediaBox [0 0 300 150]'));assert(text.includes('/Width 800 /Height 400'));assert(text.includes('/Filter /DCTDecode'));assert(text.includes('/Title <feff004500730070006100f10061'));
- const start=Number(text.match(/startxref\n(\d+)/)[1]);assert.equal(new TextDecoder().decode(bytes.slice(start,start+4)),'xref');const lines=text.slice(start).split('\n');for(let id=1;id<=6;id++){const offset=Number(lines[id+2].slice(0,10));assert.equal(new TextDecoder().decode(bytes.slice(offset,offset+7)),id+' 0 obj');}
+ const s=setup(t),blob=unwrap(await exportMapPdf(s.map,{title:'España () / <literal>',description:'Área Ω',language:'es-ES',scale:2}));assert.equal(blob.type,'application/pdf');const bytes=new Uint8Array(await blob.arrayBuffer()),text=new TextDecoder('latin1').decode(bytes);assert(text.startsWith('%PDF-1.4'));assert(text.includes('/MediaBox [0 0 300 150]'));assert(text.includes('/Width 800 /Height 400'));assert(text.includes('/Filter /DCTDecode'));assert(text.includes('/Title <feff004500730070006100f10061'));
+ assert(text.includes('/StructTreeRoot 7 0 R /Lang (es-ES)'));
+ assert(text.includes('/Figure <</MCID 0>> BDC'));
+ assert(text.includes('/S /Figure /P 7 0 R /Pg 3 0 R /K 0 /Alt <feff00c1007200650061002003a9>'));
+ const start=Number(text.match(/startxref\n(\d+)/)[1]);assert.equal(new TextDecoder().decode(bytes.slice(start,start+4)),'xref');const lines=text.slice(start).split('\n');for(let id=1;id<=8;id++){const offset=Number(lines[id+2].slice(0,10));assert.equal(new TextDecoder().decode(bytes.slice(offset,offset+7)),id+' 0 obj');}
  assert.equal((await exportMapPdf(s.map,{title:'x'.repeat(1001)})).status,'invalid');
+ assert.equal((await exportMapPdf(s.map,{language:'en) /extra ('})).status,'invalid');
+ assert.equal((await exportMapPdf(s.map,{description:''})).status,'invalid');
 });
 
 test('destroying a map during tile preparation aborts held image loads before SVG encoding',async t=>{
@@ -67,4 +72,20 @@ test('a visible heading reserves an output strip and leaves the map aspect ratio
     assert.equal(planMapImageExport(frame,{heading}).diagnostic.code,'INVALID_IMAGE_HEADING');
   }
   assert.equal(planMapImageExport(frame,{heading:'Title',width:30,height:30,scale:1}).diagnostic.code,'INVALID_IMAGE_HEADING');
+});
+
+test('abort rejects an in-flight bitmap without destroying the live map and lets a fresh export succeed',async t=>{
+  const s=setup(t),hold=deferred(),abort=new AbortController();
+  s.setDecode(()=>hold.promise);
+  const pending=exportMapImage(s.map,{signal:abort.signal});
+  await Promise.resolve();
+  assert.equal(s.urls.length,1);
+  abort.abort();
+  assert.equal((await pending).diagnostic.code,'IMAGE_EXPORT_CANCELLED');
+  assert.deepEqual(s.revoked,s.urls);
+  assert.equal(s.map.isDestroyed(),false);
+  assert.equal(s.destroyers.size,0);
+  hold.resolve();
+  s.setDecode(async()=>{});
+  assert.equal(unwrap(await exportMapImage(s.map)).type,'image/png');
 });

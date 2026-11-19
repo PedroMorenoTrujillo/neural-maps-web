@@ -104,34 +104,80 @@ export async function exportMapImage(controller:MapController,options:MapImageEx
   finally{remove();signal?.removeEventListener('abort',abort);if(timer!==undefined)clearTimeout(timer);if(image)image.removeAttribute('src');if(url)(window.URL??URL).revokeObjectURL(url);if(canvas){canvas.width=0;canvas.height=0;}}
 }
 
-export interface MapPdfExportOptions extends Omit<MapImageExportOptions,'type'> {readonly title?:string;}
-/** A single-page raster PDF. Its embedded JPEG is intentionally not advertised as vector or accessible PDF. */
+export interface MapPdfExportOptions extends Omit<MapImageExportOptions,'type'> {
+  readonly title?:string;
+  /** Alternative text for the map figure. Defaults to the map description or title. */
+  readonly description?:string;
+  /** Optional language tag for readers of the document. */
+  readonly language?:string;
+}
+/** One raster page with a Unicode title and a tagged map figure. */
 export async function exportMapPdf(controller:MapController,options:MapPdfExportOptions={}):Promise<MapResult<Blob>>{
-  if(!options||typeof options!=='object'||Array.isArray(options)||options.title!==undefined&&(typeof options.title!=='string'||options.title.length>1000))return fail('INVALID_PDF_EXPORT','Expected PDF options and a title of at most 1000 characters.');
+  if(!options||typeof options!=='object'||Array.isArray(options))return fail('INVALID_PDF_EXPORT','Expected PDF export options.');
+  if(options.title!==undefined&&(typeof options.title!=='string'||options.title.length>1000)||options.description!==undefined&&
+     (typeof options.description!=='string'||!options.description.trim()||options.description.length>1000)){
+    return fail('INVALID_PDF_EXPORT','Expected title and alternative text of at most 1000 characters.');
+  }
+  const language=options.language;
+  if(language!==undefined&&(typeof language!=='string'||language.length>60||!/^([A-Za-z]{2,8})(-[A-Za-z0-9]{1,8})*$/.test(language))){
+    return fail('INVALID_PDF_EXPORT','Expected a language tag, such as en or es-ES.');
+  }
   if(controller.isDestroyed())return fail('MAP_DESTROYED','Map was destroyed.');
-  const frame=controller.getFrame(),plan=planMapImageExport(frame,{...options,type:'image/jpeg'});if(plan.status==='invalid')return plan;
-  const title=options.title??controller.captureState().options.title??'Neural Maps',scale=options.scale??2;
-  const image=await exportMapImage(controller,{...options,type:'image/jpeg'});if(image.status==='invalid')return image;
+  const frame=controller.getFrame(),plan=planMapImageExport(frame,{...options,type:'image/jpeg'});
+  if(plan.status==='invalid')return plan;
+  const current=controller.captureState().options,title=options.title??current.title??'Neural Maps',scale=options.scale??2;
+  const description=options.description??(current.description?.trim()||frame.source?.attribution?.trim()||title||'Neural Maps');
+  const image=await exportMapImage(controller,{...options,type:'image/jpeg'});
+  if(image.status==='invalid')return image;
   const bytes=new Uint8Array(await image.value.arrayBuffer());
   if(options.signal?.aborted)return fail('IMAGE_EXPORT_CANCELLED','PDF export was cancelled.');
   if(controller.isDestroyed())return fail('MAP_DESTROYED','Map was destroyed during export.');
-  return ok(encodeRasterPdf(bytes,plan.value.width,plan.value.height,title,scale));
+  return ok(encodeRasterPdf(bytes,plan.value.width,plan.value.height,{title,description,language},scale));
 }
-function encodeRasterPdf(jpeg:Uint8Array,width:number,height:number,title:string,scale:number):Blob{
+function pdfUnicode(text:string):string{
+  let hex='feff';
+  for(let index=0;index<text.length;index++)hex+=text.charCodeAt(index).toString(16).padStart(4,'0');
+  return '<'+hex+'>';
+}
+function encodeRasterPdf(
+  jpeg:Uint8Array,width:number,height:number,metadata:Readonly<{title:string;description:string;language?:string}>,scale:number,
+):Blob{
   const encoder=new TextEncoder(),chunks:Uint8Array[]=[],offsets:number[]=[0];let length=0;
-  const write=(part:string|Uint8Array)=>{const bytes=typeof part==='string'?encoder.encode(part):part;chunks.push(bytes);length+=bytes.byteLength;};
-  const object=(id:number,text:string)=>{offsets[id]=length;write(id+' 0 obj\n'+text+'\nendobj\n');};
-  // Pixels map to 72/96 points: output scale controls raster resolution, not printed paper size.
+  const write=(part:string|Uint8Array)=>{
+    const bytes=typeof part==='string'?encoder.encode(part):part;
+    chunks.push(bytes);
+    length+=bytes.byteLength;
+  };
+  const object=(id:number,text:string)=>{
+    offsets[id]=length;
+    write(id+' 0 obj\n'+text+'\nendobj\n');
+  };
+  // Pixels map to 72/96 points. Scale sets raster resolution.
   const pageWidth=width/scale*.75,pageHeight=height/scale*.75;
+  const lang=metadata.language?' /Lang ('+metadata.language+')':'';
   write('%PDF-1.4\n%Neural Maps\n');
-  object(1,'<< /Type /Catalog /Pages 2 0 R >>');object(2,'<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
-  object(3,`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`);
-  offsets[4]=length;write(`4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`);write(jpeg);write('\nendstream\nendobj\n');
-  const command=`q\n${pageWidth} 0 0 ${pageHeight} 0 0 cm\n/Im0 Do\nQ\n`;object(5,`<< /Length ${encoder.encode(command).length} >>\nstream\n${command}endstream`);
-  // UTF-16BE hex strings preserve all title text without executable PDF syntax.
-  let titleHex='feff';for(let i=0;i<title.length;i++)titleHex+=title.charCodeAt(i).toString(16).padStart(4,'0');
-  object(6,`<< /Title <${titleHex}> /Producer (Neural Maps) >>`);
-  const xref=length;write('xref\n0 7\n0000000000 65535 f \n');for(let id=1;id<=6;id++)write(String(offsets[id]).padStart(10,'0')+' 00000 n \n');
-  write(`trailer\n<< /Size 7 /Root 1 0 R /Info 6 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
-  const result=new Uint8Array(length);let cursor=0;for(const chunk of chunks){result.set(chunk,cursor);cursor+=chunk.length;}return new Blob([result],{type:'application/pdf'});
+  object(1,'<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /StructTreeRoot 7 0 R'+lang+' >>');
+  object(2,'<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+  object(3,`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /StructParents 0 /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`);
+  offsets[4]=length;
+  write(`4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`);
+  write(jpeg);
+  write('\nendstream\nendobj\n');
+  const command=`/Figure <</MCID 0>> BDC\nq\n${pageWidth} 0 0 ${pageHeight} 0 0 cm\n/Im0 Do\nQ\nEMC\n`;
+  object(5,`<< /Length ${encoder.encode(command).length} >>\nstream\n${command}endstream`);
+  object(6,`<< /Title ${pdfUnicode(metadata.title)} /Producer (Neural Maps) >>`);
+  // MCID 0 belongs to the single figure on the page, with accessible alternative text.
+  object(7,'<< /Type /StructTreeRoot /K [8 0 R] /ParentTree << /Nums [0 [8 0 R]] >> /ParentTreeNextKey 1 >>');
+  object(8,`<< /Type /StructElem /S /Figure /P 7 0 R /Pg 3 0 R /K 0 /Alt ${pdfUnicode(metadata.description)} >>`);
+  const xref=length,size=offsets.length;
+  write(`xref\n0 ${size}\n0000000000 65535 f \n`);
+  for(let id=1;id<size;id++)write(String(offsets[id]).padStart(10,'0')+' 00000 n \n');
+  write(`trailer\n<< /Size ${size} /Root 1 0 R /Info 6 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  const result=new Uint8Array(length);
+  let cursor=0;
+  for(const chunk of chunks){
+    result.set(chunk,cursor);
+    cursor+=chunk.length;
+  }
+  return new Blob([result],{type:'application/pdf'});
 }

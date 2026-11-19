@@ -256,7 +256,7 @@ try{
       const blob=ok(await sdk.exportMapImage(map,{type,width:480,scale:1,quality:.95,heading:'Portable map Ω & <literal>'}));
       out.push({type:blob.type,bytes:Array.from(new Uint8Array(await blob.arrayBuffer())),decoded:await decode(blob,true)});
     }
-    const blob=ok(await sdk.exportMapPdf(map,{title:'Export Ω & (literal)',heading:'Portable map Ω & <literal>',width:600,height:400,scale:2,background:'#125746'}));
+    const blob=ok(await sdk.exportMapPdf(map,{title:'Export Ω & (literal)',description:'Mapa Ω con recuadro y mediciones originales',language:'es-ES',heading:'Portable map Ω & <literal>',width:600,height:400,scale:2,background:'#125746'}));
     const pdf=Array.from(new Uint8Array(await blob.arrayBuffer()));
     return {out,pdf};
   });
@@ -273,12 +273,20 @@ try{
   assert.match(pdfInfo,/Title:\s+Export Ω & \(literal\)/);
   assert.match(pdfInfo,/Pages:\s+1/);
   assert.match(pdfInfo,/Page size:\s+450 x 300 pts/);
+  assert.match(pdfInfo,/Tagged:\s+yes/);
+  const structure=execFileSync(process.env.NEURAL_MAPS_PDFINFO??'pdfinfo',['-struct-text',pdf],{encoding:'utf8'});
+  assert.match(structure,/Figure/);
+  const pdfText=Buffer.from(other.pdf).toString('latin1');
+  const alternative=pdfText.match(/\/Alt <feff([a-f0-9]+)>/i)[1];
+  const decodedAlternative=Buffer.from(alternative,'hex').swap16().toString('utf16le');
+  assert.equal(decodedAlternative,'Mapa Ω con recuadro y mediciones originales');
+  assert.match(pdfText,/\/Lang \(es-ES\)/);
   execFileSync(process.env.NEURAL_MAPS_PDFTOPPM??'pdftoppm',['-f','1','-l','1','-r','96','-png','-singlefile',pdf,join(artifacts,'pdf-page')]);
   const pdfPage=await page.evaluate(async bytes=>fixture.decode(new Blob([new Uint8Array(bytes)],{type:'image/png'}),true),Array.from(await readFile(join(artifacts,'pdf-page.png'))));
   assert.deepEqual(pdfPage.dimensions,[600,400]);
   assert(pdfPage.headingInk>50,JSON.stringify(pdfPage));
   for(const count of Object.values(pdfPage.colors))assert(count>20,JSON.stringify(pdfPage));
-  results.push({pdfOpenedWithPoppler:true,unicodeTitle:true,pageSizePoints:[450,300],...pdfPage});
+  results.push({pdfOpenedWithPoppler:true,unicodeTitle:true,taggedFigure:true,decodedAlternative,pageSizePoints:[450,300],...pdfPage});
 
   for(const kind of ['denied','missing']){
     const outcome=await page.evaluate(async kind=>{
@@ -435,7 +443,7 @@ try{
   const report={
     schema:'neural-maps-export-browser/1',browser:browser.version(),sdkSha256:createHash('sha256').update(sdkBytes).digest('hex'),
     results,pageErrors,externalRequests,
-    limits:'Headless Chromium at DPR 2, real bitmap codecs, native fullscreen and a prepared isolated print document rendered to PDF. Poppler reads and rasterizes the map PDF. Local synthetic geometry and loopback provider responses. WAV is decoded offline. MIDI events are parsed independently. OS printing UI, physical audio output, tagged PDF and arbitrary custom fonts are outside this fixture.',
+    limits:'Headless Chromium at DPR 2, real bitmap codecs, native fullscreen and a prepared isolated print document rendered to PDF. Poppler reads and rasterizes the map PDF. Local synthetic geometry and loopback provider responses. WAV is decoded offline. MIDI events are parsed independently. PDF/UA conformance, OS printing UI, physical audio output and arbitrary custom fonts are outside this fixture.',
   };
   await mkdir(join(reportPath,'..'),{recursive:true});
   await writeFile(reportPath,JSON.stringify(report,null,2)+'\n');

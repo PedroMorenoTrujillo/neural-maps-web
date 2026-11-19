@@ -83,7 +83,7 @@ function readActions(value:unknown):MapResult<ReadonlyMap<string,MapExportAction
       if(bitmap(kind)||kind==='pdf'){
         keys.push('options');
         const options=row.options===undefined?undefined:own(row.options);
-        const fields=kind==='pdf'?['width','height','scale','quality','background','heading','title']:['width','height','scale','quality','background','heading'];
+        const fields=kind==='pdf'?['width','height','scale','quality','background','heading','title','description','language']:['width','height','scale','quality','background','heading'];
         if(row.options!==undefined&&(!options||Object.keys(options).some(key=>!fields.includes(key))||Object.values(options).some(item=>item!==undefined&&typeof item!=='number'&&typeof item!=='string')))return fail('INVALID_EXPORT_ACTION','Expected image or PDF options with scalar values.');
         action={id,label,kind,fileName,options:options&&Object.freeze({...options})};
       }else action={id,label,kind,fileName};
