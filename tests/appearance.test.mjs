@@ -73,3 +73,22 @@ test('point hover keeps the accepted bubble radius and clears with tracking, cam
   map.destroy();
   assert.equal(host.children.length,0);
 });
+
+test('region shadow options follow normal and hover states, stay out of split coast strokes, and export with geometry',()=>{
+ const {host,map,window}=setup({appearance:{
+  regions:{shadow:{color:'#123456',opacity:.5,offsetX:0,offsetY:2,blur:4},states:{hover:{shadow:false}}},
+ }});
+ const region=host.querySelector('[data-feature="a"]');
+ assert.equal(region.style.getPropertyValue('filter'),'drop-shadow(0px 2px 4px #12345680)');
+ assert(map.exportSvg().includes('filter:drop-shadow(0px 2px 4px #12345680)'));
+ region.dispatchEvent(new window.Event('focusin',{bubbles:true}));
+ assert.equal(region.getAttribute('data-region-state'),'hover');
+ assert(!region.style.getPropertyValue('filter'));
+ region.dispatchEvent(new window.Event('focusout',{bubbles:true}));
+ assert.equal(region.style.getPropertyValue('filter'),'drop-shadow(0px 2px 4px #12345680)');
+ const frame=map.getFrame();
+ assert.equal(map.updateOptions({appearance:{regions:{shadow:{color:'url(https://invalid.test)'}}}}).status,'invalid');
+ assert.equal(map.getFrame(),frame);
+ for(const node of host.querySelectorAll('[data-region-boundary]'))assert(!node.style.getPropertyValue('filter'));
+ map.destroy();
+});

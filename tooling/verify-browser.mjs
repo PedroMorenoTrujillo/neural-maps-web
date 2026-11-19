@@ -69,6 +69,67 @@ try{
  assert(await page.evaluate(()=>motion.getState().reason==='complete'&&!document.querySelector('[data-map-cluster-motion]')&&map.captureState().options.pointLayers[0]===originalMotionSource));
  await page.emulateMedia({reducedMotion:'reduce'});await page.evaluate(()=>ok(map.setCamera({zoom:8,panX:0,panY:0})));assert.equal(await page.evaluate(()=>motion.getState().reason),'reduced-motion');await page.evaluate(()=>motion.destroy());
  results.push({clusterNativeRaf:true,rapidReversalContinuous:true,sourceIdentity:true,targetExport:true,reducedMotion:true});console.log('Chromium native RAF cluster split/reversal/reduced motion passed');
+ await page.emulateMedia({reducedMotion:'no-preference'});
+ await page.evaluate(()=>{
+  map.resetView();
+  window.activations=[];
+  window.edits=[];
+  const points=ok(sdk.preparePointLayer([{id:'editable',coordinate:[0,0],value:0}],{id:'points',radius:11}));
+  ok(map.updateOptions({pointLayers:[points],pointRenderer:'svg',onPointSelect:item=>activations.push([item.id,item.value]),navigation:{doubleClick:'feature'},interaction:{}}));
+  window.originalData=map.getData();
+ });
+ const editable=page.locator('[data-point="editable"]');
+ await editable.click();
+ await editable.focus();
+ await page.keyboard.press('Enter');
+ assert.deepEqual(await page.evaluate(()=>activations),[['editable',0],['editable',0]]);
+ const start=await editable.locator('circle').boundingBox();
+ await page.evaluate(()=>{
+  window.editor=ok(sdk.createPointEditor(map,{layers:['points'],axis:'longitude',snap:.5,onCommit:proposal=>edits.push(proposal)}));
+ });
+ await page.mouse.move(start.x+start.width/2,start.y+start.height/2);
+ await page.mouse.down();
+ await page.mouse.move(start.x+start.width/2+50,start.y+start.height/2+20,{steps:5});
+ await page.mouse.up();
+ assert(await page.evaluate(()=>edits.length===1&&edits[0].point.id==='editable'&&edits[0].coordinate[1]===0&&edits[0].coordinate[0]>0&&edits[0].coordinate[0]%.5===0&&map.getData()===originalData));
+ assert.equal(await page.locator('[data-map-point-editor]').count(),0);
+ await page.evaluate(()=>{editor.destroy();ok(map.updateOptions({pointLayers:[]}));ok(map.setCamera({zoom:.65,panX:0,panY:0}));});
+ const region=page.locator('[data-feature="original"]').first();
+ await region.dblclick();
+ assert(await page.evaluate(()=>map.captureState().selectedId==='original'&&map.getFrame().camera.zoom>.65));
+ results.push({nativePointClickAndKeyboard:true,editorLongitudeSnap:true,doubleClickRegion:true,sourceIdentity:true});
+
+ await page.evaluate(()=>{
+  map.resetView();
+  ok(map.updateOptions({width:undefined,title:'Map <title>',description:'Source <description>',theme:'light',appearance:{credits:{},spacing:24,border:{width:3,radius:15},regions:{shadow:{color:'#123456',blur:2},states:{hover:{stroke:'#654321'},selected:{shadow:false},inactive:{opacity:.45}}}},showControls:true}));
+  window.responsive=ok(sdk.createMapResponsive(map,{rules:[{id:'compact',condition:{maxWidth:340},options:{theme:'dark',showControls:false}}]}));
+ });
+ assert.equal(await page.locator('svg[data-neural-map]').getAttribute('aria-label'),'Map <title>');
+ assert.equal(await page.locator('svg[data-neural-map] desc').first().textContent(),'Source <description>');
+ await page.evaluate(()=>{document.getElementById('host').style.width='320px';});
+ await page.waitForFunction(()=>responsive.getState().activeRuleIds.includes('compact'),{},{timeout:5000});
+ assert.equal(await controls.isHidden(),true);
+ assert.equal(await page.locator('.nm-map-surface').evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(11, 18, 32)');
+ await page.evaluate(()=>{document.getElementById('host').style.width='400px';});
+ await page.waitForFunction(()=>responsive.getState().activeRuleIds.length===0);
+ assert.equal(await controls.isVisible(),true);
+ assert.equal(await page.locator('.nm-map-surface').evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(245, 248, 252)');
+ assert.equal(await page.locator('.nm-raster-credits').textContent(),await page.evaluate(()=>map.getData().source.attribution));
+ await page.evaluate(()=>map.select(null));
+ assert.match(await region.evaluate(node=>getComputedStyle(node).filter),/drop-shadow/);
+ await region.dispatchEvent('focusin');
+ assert.equal(await region.getAttribute('data-region-state'),'hover');
+ assert.equal(await region.getAttribute('stroke'),'#654321');
+ await page.evaluate(()=>map.select('original'));
+ assert.equal(await region.getAttribute('data-region-state'),'selected');
+ assert.equal(await region.evaluate(node=>getComputedStyle(node).filter),'none');
+ await region.dispatchEvent('focusout');
+ await page.evaluate(()=>map.select(null));
+ assert.match(await region.evaluate(node=>getComputedStyle(node).filter),/drop-shadow/);
+ results.push({regionShadow:true,hoverShadowState:true,selectionPrecedence:true});
+
+ assert(await page.evaluate(()=>map.exportSvg().includes('data-map-border')&&map.exportSvg().includes('Map &lt;title&gt;')&&map.getData()===originalData));
+ results.push({responsiveHostResize:true,baseOptionsRestored:true,displayTitleAndDescription:true,themeAndSourceCredits:true});
  await context.close();
  const phoneContext=await browser.newContext({viewport:{width:600,height:800},deviceScaleFactor:3,isMobile:true,hasTouch:true}),phone=await phoneContext.newPage(),cdp=await phoneContext.newCDPSession(phone);phone.on('pageerror',e=>errors.push(e.message));await phone.goto(url);await phone.waitForFunction(()=>window.ready);
  for(const renderer of ['svg','canvas','webgl']){
@@ -77,5 +138,25 @@ try{
   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:x-30,y,id:1},{x:x+30,y,id:2}]});for(let i=1;i<=6;i++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x-30-i*5,y,id:1},{x:x+30+i*5,y,id:2}]});await phone.waitForTimeout(20)}await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});const pinch=await phone.evaluate(()=>map.getFrame().camera);assert(pinch.zoom>1.8&&Object.values(pinch).every(Number.isFinite),JSON.stringify({renderer,pinch}));results.push({renderer,touchPan:true,pinch:true,pan,pinchCamera:pinch});console.log('Chromium emulated touch:',renderer,'passed');
  }
  for(const width of [320,390,549,768]){await phone.setViewportSize({width,height:844});await phone.evaluate(width=>ok(map.updateOptions({width:width-40,height:300})),width);assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth),width);results.push({viewport:width,horizontalOverflow:false});}
+ await phone.evaluate(()=>{
+  document.body.style.minHeight='1600px';
+  map.resetView();
+  window.taps=[];
+  const points=ok(sdk.preparePointLayer([{id:'tap',coordinate:[0,0],value:0}],{id:'tap-layer',radius:14}));
+  ok(map.updateOptions({pointLayers:[points],pointRenderer:'canvas',touchInteraction:'map',onPointSelect:item=>taps.push(item.id)}));
+ });
+ const target=await phone.locator('.nm-map-surface').boundingBox();
+ const tapX=target.x+target.width/2,tapY=target.y+target.height/2;
+ await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:tapX,y:tapY,id:1}]});
+ await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ assert.deepEqual(await phone.evaluate(()=>taps),['tap']);
+ await phone.evaluate(()=>ok(map.updateOptions({touchInteraction:'page'})));
+ const beforeScroll=await phone.evaluate(()=>({camera:map.getFrame().camera,offset:scrollY}));
+ await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:tapX,y:tapY+60,id:1}]});
+ for(let i=1;i<=5;i++)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:tapX,y:tapY+60-i*24,id:1}]});
+ await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ await phone.waitForFunction(offset=>scrollY>offset,beforeScroll.offset);
+ assert.deepEqual(await phone.evaluate(()=>map.getFrame().camera),beforeScroll.camera);
+ results.push({nativeCanvasPointTap:true,pageScroll:true,pageScrollPreservesCamera:true,dpr:3});
  assert.deepEqual(errors,[]);await mkdir(new URL('../artifacts/',import.meta.url),{recursive:true});await writeFile(reportPath,JSON.stringify({schema:'neural-maps-browser-verification/1',browser:browser.version(),results,errors,limits:'Chromium headless; CDP-emulated touch and DPR3; WebGL may use software rendering. No physical mobile, hardware GPU, Safari/Firefox, screen-reader or FPS certification.'},null,2)+'\n');console.log('Report:',fileURLToPath(reportPath));
 }finally{await browser?.close();if(server)await new Promise(resolve=>server.close(resolve));await rm(directory,{recursive:true,force:true});}
