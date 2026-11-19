@@ -20,10 +20,11 @@ export function querySharedTooltip(frame:MapFrame,x:number,y:number,options:MapQ
  return sharedContext(frame,x,y,options,queried.value);
 }
 function sharedContext(frame:MapFrame,x:number,y:number,options:MapQueryOptions,result:MapQueryResult):MapResult<MapSharedTooltipContext>{
- const primary=result.items[0],space=primary?.coordinateSpace??result.coordinateSpace;
+ const items=result.items.some(item=>item.aggregate&&item.sourceValue!==undefined)?Object.freeze(result.items.map(item=>item.aggregate?Object.freeze({...item,sourceValue:undefined}):item)):result.items;
+ const primary=items[0],space=primary?.coordinateSpace??result.coordinateSpace;
  const coordinate=space==='grid'?primary?.sourceCoordinate:result.viewId?pixelToSourceCoordinate(frame,x,y,result.viewId):undefined;
  const sourceCoordinate=coordinate?Object.freeze([...coordinate]) as Position:undefined;
- return Object.freeze({status:'ok',value:Object.freeze({...result,primary,pixel:Object.freeze({x,y}),source:frame.source,coordinateSpace:space,sourceCoordinate,coordinate:space==='geographic'?sourceCoordinate:undefined,limit:options.maxItems??16})});
+ return Object.freeze({status:'ok',value:Object.freeze({...result,items,primary,pixel:Object.freeze({x,y}),source:frame.source,coordinateSpace:space,sourceCoordinate,coordinate:space==='geographic'?sourceCoordinate:undefined,limit:options.maxItems??16})});
 }
 
 /** One entry per tooltip owner; no frame/global point-list materialization or unbounded position cache. */
