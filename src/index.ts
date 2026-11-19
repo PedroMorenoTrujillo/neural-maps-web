@@ -2,7 +2,7 @@ export {createMap} from './map.js';
 export {resolveMapInteraction,mapInteractionCursors} from './interaction.js';
 export type {MapInteractionCursor,MapInteractionCapability,MapInteractionRule,MapInteractionOptions,MapInteractionTarget,ResolvedMapInteractionRule} from './interaction.js';
 export {resolveMapNavigation} from './navigation.js';
-export type {MapNavigationButton,MapNavigationOptions,ResolvedMapNavigation} from './navigation.js';
+export type {MapNavigationButton,MapNavigationOptions,MapNavigationStyle,ResolvedMapNavigation} from './navigation.js';
 export type {MapEvent,MapEventType,MapEventDetail,MapEventSubscription,MapEventDiagnostic} from './events.js';
 export type * from './types.js';
 export type * from '@neural-maps/core';
