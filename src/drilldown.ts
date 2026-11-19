@@ -2,6 +2,7 @@ import {isPreparedMap} from '@neural-maps/core';
 import type {MapResult} from '@neural-maps/core';
 import type {MapController,MapDrilldown,DrilldownOptions,DrilldownState,MapLevel,MapSnapshot} from './types.js';
 import {snapshotOptions} from './snapshot.js';
+import {createMapMotion} from './motion.js';
 
 const invalid=(code:string,message:string):Extract<MapResult<never>,{status:'invalid'}>=>({status:'invalid',diagnostic:{code,message,path:'drilldown'}});
 const validText=(value:unknown):value is string=>typeof value==='string'&&value.trim().length>0&&value.length<=2048;
@@ -22,14 +23,26 @@ export function createDrilldown(controller:MapController,options:DrilldownOption
   const cache=new Map<string,MapLevel>();
   for(const candidate of [root.value,...options.levels??[]]){const prepared=prepareLevel(candidate);if(prepared.status==='invalid')return prepared;if(cache.has(prepared.value.id))return invalid('DUPLICATE_LEVEL_ID','Level IDs must be unique.');cache.set(prepared.value.id,prepared.value);}
   const staticIds=new Set(cache.keys());
+  const transition=options.transition===false||options.transition===undefined
+    ?undefined:createMapMotion(controller,options.transition);
+  if(transition?.status==='invalid')return transition;
+  const motion=transition?.value;
   let current=root.value,destroyed=false,revision=0,pending:AbortController|undefined,loadingId:string|undefined;
   const path:Array<{level:MapLevel;snapshot:MapSnapshot}>=[{level:current,snapshot:controller.captureState()}];
   function state():DrilldownState{return Object.freeze({path:Object.freeze(path.map(entry=>Object.freeze({id:entry.level.id,title:entry.level.title}))),currentId:current.id,loadingId,destroyed});}
   function emit(){options.onChange?.(state());}
-  function cancel(announce=true){revision++;pending?.abort();pending=undefined;const wasLoading=loadingId!==undefined;loadingId=undefined;if(wasLoading&&announce)emit();}
+  function cancel(announce=true){revision++;pending?.abort();pending=undefined;const wasLoading=loadingId!==undefined;loadingId=undefined;motion?.cancel();if(wasLoading&&announce)emit();}
   function prune(){const pinned=new Set([...staticIds,...path.map(entry=>entry.level.id)]);let extra=0;for(const id of cache.keys())if(!pinned.has(id))extra++;for(const id of cache.keys()){if(extra<=maxCached)break;if(!pinned.has(id)){cache.delete(id);extra--;}}}
   function remember(level:MapLevel){cache.delete(level.id);cache.set(level.id,level);prune();}
   function failure(result:Extract<MapResult<never>,{status:'invalid'}>):typeof result{options.onError?.(result.diagnostic);return result;}
+  function fadeAcceptedLevel(){
+    if(!motion)return;
+    const request=revision;
+    void motion.fadeIn().then(result=>{
+      if(result.status==='ok'||destroyed||request!==revision)return;
+      try{options.onError?.(result.diagnostic);}catch{/* A visual callback cannot undo an accepted level. */}
+    });
+  }
   async function drillTo(id:string,featureId?:string):Promise<MapResult<MapLevel>>{
     if(destroyed)return invalid('NAVIGATION_DESTROYED','Navigation has been destroyed.');
     if(controller.getData()!==current.data)return invalid('NAVIGATION_SOURCE_CHANGED','The renderer source changed outside this navigator.');
@@ -46,7 +59,7 @@ export function createDrilldown(controller:MapController,options:DrilldownOption
       if(controller.getData()!==current.data)return failure(invalid('NAVIGATION_SOURCE_CHANGED','The renderer source changed while detail was loading.'));
       path[path.length-1]!.snapshot=controller.captureState();
       const merged={...path[0]!.snapshot.options,data:[],markers:[],insets:[],annotationLayers:[],rasterLayers:[],pointLayers:[],routeLayers:[],areaLayers:[],tileLayers:[],hiddenLayers:undefined,camera:undefined,selectedId:undefined,selectedArea:undefined,...level.options,title:level.title},result=controller.update(level.data,merged);if(result.status==='invalid')return failure(result);
-      current=level;path.push({level,snapshot:controller.captureState()});loadingId=undefined;pending=undefined;remember(level);return {status:'ok',value:level};
+      current=level;path.push({level,snapshot:controller.captureState()});loadingId=undefined;pending=undefined;remember(level);fadeAcceptedLevel();return {status:'ok',value:level};
     }catch(error){if(destroyed||request!==revision||abort.signal.aborted)return invalid('DRILLDOWN_CANCELLED','Navigation was cancelled.');return failure(invalid('DRILLDOWN_LOAD_ERROR',error instanceof Error?error.message:'Unable to load geographic detail.'));}
     finally{if(request===revision){loadingId=undefined;pending=undefined;emit();}}
   }
@@ -55,10 +68,10 @@ export function createDrilldown(controller:MapController,options:DrilldownOption
     if(!Number.isInteger(target)||target<0||target>=path.length)return invalid('INVALID_ANCESTOR','Expected an existing breadcrumb index.');cancel(false);
     if(target===path.length-1){emit();return {status:'ok',value:current};}
     const entry=path[target]!,result=controller.restoreState(entry.snapshot);if(result.status==='invalid')return failure(result);
-    path.splice(target+1);current=entry.level;loadingId=undefined;prune();emit();return {status:'ok',value:current};
+    path.splice(target+1);current=entry.level;loadingId=undefined;prune();fadeAcceptedLevel();emit();return {status:'ok',value:current};
   }
 
   let unsubscribe=()=>{};
-  const navigator:MapDrilldown={getState:state,getCurrent:()=>current,drillTo,drillFeature(featureId){if(destroyed)return Promise.resolve(invalid('NAVIGATION_DESTROYED','Navigation has been destroyed.'));const target=current.links?.[featureId];return target?drillTo(target,featureId):Promise.resolve(invalid('NO_DRILLDOWN','This source feature has no configured detail level.'));},drillUp,cancel:()=>cancel(),destroy(){if(destroyed)return;cancel(false);destroyed=true;cache.clear();path.length=0;unsubscribe();}};
+  const navigator:MapDrilldown={getState:state,getCurrent:()=>current,drillTo,drillFeature(featureId){if(destroyed)return Promise.resolve(invalid('NAVIGATION_DESTROYED','Navigation has been destroyed.'));const target=current.links?.[featureId];return target?drillTo(target,featureId):Promise.resolve(invalid('NO_DRILLDOWN','This source feature has no configured detail level.'));},drillUp,cancel:()=>cancel(),destroy(){if(destroyed)return;cancel(false);destroyed=true;motion?.destroy();cache.clear();path.length=0;unsubscribe();}};
   unsubscribe=controller.onDestroy(()=>navigator.destroy());return {status:'ok',value:navigator};
 }

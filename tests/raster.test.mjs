@@ -20,3 +20,58 @@ test('PNG raster preparation embeds CORS-loaded images once and releases tempora
  class BlockedImage extends Image {async decode(){throw Error('CORS denied');}}await assert.rejects(()=>inlineRasterSvg(svg,frame,document,{Image:BlockedImage,setTimeout,clearTimeout}),/provider must allow CORS/);
 });
 test('custom raster placement keeps each provider in its exact ordered slot and remains geometrically hit-through',()=>{const {host}=setup(),a=layer('/a/{z}/{x}/{y}.png','a'),b=layer('/b/{z}/{x}/{y}.png','b'),map=unwrap(createMap(host,data,{projection:'mercator',rasterLayers:[a,b],layerOrder:[{target:{kind:'raster',layerId:'a'},zIndex:2},{target:{kind:'raster',layerId:'b'},zIndex:-1}]}));try{assert.deepEqual([...host.querySelectorAll('[data-raster-layer]')].map(node=>node.getAttribute('data-raster-layer')),['b','a']);for(const node of host.querySelectorAll('[data-raster-layer]'))assert.equal(node.closest('[data-map-slot-kind]').getAttribute('data-map-slot-layer'),node.getAttribute('data-raster-layer'));const parsed=parseHTML(map.exportSvg()).document;assert.deepEqual([...parsed.querySelectorAll('[data-raster-layer]')].map(node=>node.getAttribute('data-raster-layer')),['b','a']);map.zoomBy(1.1);assert.deepEqual([...host.querySelectorAll('[data-raster-layer]')].map(node=>node.getAttribute('data-raster-layer')),['b','a']);}finally{map.destroy();}});
+
+test('one ready raster level follows zoom, stays during errors, and can return without fresh nodes',()=>{
+  const {host,window}=setup(),prepared=layer(),events=[];
+  const map=unwrap(createMap(host,data,{
+    projection:'mercator',rasterLayers:[prepared],onRasterTileEvent:event=>events.push(event),
+  }));
+  const active=()=>[...host.querySelectorAll('[data-raster-tile]')];
+  const fallback=()=>[...host.querySelectorAll('[data-raster-fallback-tile]')];
+  const initial=active();
+  const initialZoom=map.getFrame().rasterLayers[0].zoom;
+  for(const node of initial)node.dispatchEvent(new window.Event('load'));
+  const eventCount=events.length;
+  const firstWidth=Number(initial[0].getAttribute('width'));
+
+  map.zoomBy(2);
+  const pending=active();
+  assert(map.getFrame().rasterLayers[0].zoom>initialZoom);
+  assert(fallback().length>0);
+  assert(Number(fallback()[0].getAttribute('width'))>firstWidth);
+  assert(fallback().every(node=>initial.includes(node)));
+  assert(!map.exportSvg().includes('data-raster-fallback-tile'));
+
+  map.zoomBy(2);
+  assert(fallback().length>0);
+  assert(fallback().every(node=>initial.includes(node)));
+  const superseded=pending[0];
+  superseded.dispatchEvent(new window.Event('load'));
+  assert.equal(events.length,eventCount);
+  assert.equal(superseded.getAttribute('href'),null);
+
+  active()[0].dispatchEvent(new window.Event('error'));
+  assert.equal(events.at(-1).status,'error');
+  assert(fallback().length>0);
+
+  map.resetView();
+  assert.equal(map.getFrame().rasterLayers[0].zoom,initialZoom);
+  assert.equal(fallback().length,0);
+  assert(active().some(node=>initial.includes(node)));
+  for(const node of active())node.dispatchEvent(new window.Event('load'));
+  map.zoomBy(2);
+  assert(fallback().length>0);
+  for(const node of active())node.dispatchEvent(new window.Event('load'));
+  assert.equal(fallback().length,0);
+  assert(active().every(node=>!node.hasAttribute('data-raster-fallback-tile')));
+
+  map.zoomBy(2);
+  const owned=[...fallback(),...active()];
+  assert(fallback().length>0);
+  unwrap(map.updateOptions({rasterLayers:[layer('/replacement/{z}/{x}/{y}.png')]}));
+  assert.equal(fallback().length,0);
+  assert(owned.every(node=>node.getAttribute('href')===null));
+
+  map.destroy();
+  assert.equal(host.querySelector('[data-raster-tile]'),null);
+});

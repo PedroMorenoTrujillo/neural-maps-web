@@ -197,7 +197,17 @@ export interface MapSnapshot {readonly data:PreparedMap;readonly options:MapOpti
 export interface MapLevel {readonly id:string;readonly title:string;readonly data:PreparedMap;readonly options?:MapOptions;readonly links?:Readonly<Record<string,string>>;}
 export interface DrilldownContext {readonly signal:AbortSignal;readonly from:MapLevel;readonly featureId:string|undefined;}
 export interface DrilldownState {readonly path:readonly Readonly<{id:string;title:string}>[];readonly currentId:string;readonly loadingId:string|undefined;readonly destroyed:boolean;}
-export interface DrilldownOptions {readonly root:MapLevel;readonly levels?:readonly MapLevel[];readonly load?:(id:string,context:DrilldownContext)=>Promise<MapLevel>;readonly maxDepth?:number;readonly maxCachedLevels?:number;readonly onChange?:(state:DrilldownState)=>void;readonly onError?:(diagnostic:Extract<MapResult<never>,{status:'invalid'}>['diagnostic'])=>void;}
+export interface DrilldownOptions {
+  readonly root:MapLevel;
+  readonly levels?:readonly MapLevel[];
+  readonly load?:(id:string,context:DrilldownContext)=>Promise<MapLevel>;
+  readonly maxDepth?:number;
+  readonly maxCachedLevels?:number;
+  /** Fade the accepted level on drill-down and up. Omit to keep levels immediate. */
+  readonly transition?:false|Pick<import('./motion.js').MapMotionOptions,'duration'|'easing'|'reducedMotion'|'scheduler'|'getMedia'>;
+  readonly onChange?:(state:DrilldownState)=>void;
+  readonly onError?:(diagnostic:Extract<MapResult<never>,{status:'invalid'}>['diagnostic'])=>void;
+}
 export interface MapDrilldown {getState():DrilldownState;getCurrent():MapLevel;drillTo(id:string,featureId?:string):Promise<MapResult<MapLevel>>;drillFeature(featureId:string):Promise<MapResult<MapLevel>>;drillUp(index?:number):MapResult<MapLevel>;cancel():void;destroy():void;}
 
 export interface DataRefreshState {readonly running:boolean;readonly loading:boolean;readonly destroyed:boolean;readonly revision:number;}

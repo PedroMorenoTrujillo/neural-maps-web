@@ -30,3 +30,64 @@ test('preloaded definitions remain available with a zero lazy cache budget and h
 test('destroy always aborts pending navigation and cleans resources even if another listener throws',async()=>{
  const {controller,host}=setup();controller.onDestroy(()=>{throw Error('External listener');});const pending=deferred();let signal;const nav=unwrap(createDrilldown(controller,{root,load(id,context){signal=context.signal;return pending.promise;}})),result=nav.drillTo('detail');assert.throws(()=>controller.destroy(),AggregateError);assert.equal(host.children.length,0);assert(signal.aborted);assert(nav.getState().destroyed);pending.resolve(detail);assert.equal((await result).diagnostic.code,'DRILLDOWN_CANCELLED');controller.destroy();
 });
+
+test('configured drilldown fades accepted levels and restores parent camera, opacity and resources',async()=>{
+  const {controller}=setup();
+  const rootNode=controller.getElement();
+  rootNode.style.setProperty('opacity','.8');
+  let time=0,next=0;
+  const pending=new Map();
+  const scheduler={
+    now:()=>time,
+    request(callback){pending.set(++next,callback);return next;},
+    cancel(handle){pending.delete(handle);},
+  };
+  const step=timestamp=>{
+    time=timestamp;
+    const callbacks=[...pending.values()];
+    pending.clear();
+    for(const callback of callbacks)callback(timestamp);
+  };
+  controller.zoomBy(2);
+  const before=controller.getFrame().camera;
+  const nav=unwrap(createDrilldown(controller,{
+    root,levels:[detail],transition:{duration:200,easing:'linear',scheduler},
+  }));
+  assert.equal(rootNode.style.getPropertyValue('opacity'),'.8');
+  assert.equal(pending.size,0);
+  unwrap(await nav.drillFeature('parent'));
+  assert.equal(controller.getData(),childData);
+  assert.equal(rootNode.style.getPropertyValue('opacity'),'0');
+  assert.equal(pending.size,1);
+  step(100);
+  assert.equal(Number(rootNode.style.getPropertyValue('opacity')),.4);
+  unwrap(nav.drillUp());
+  assert.equal(controller.getData(),rootData);
+  assert.deepEqual(controller.getFrame().camera,before);
+  assert.equal(pending.size,1);
+  step(300);
+  assert.equal(rootNode.style.getPropertyValue('opacity'),'.8');
+  assert.equal(pending.size,0);
+  unwrap(await nav.drillFeature('parent'));
+  nav.destroy();
+  assert.equal(rootNode.style.getPropertyValue('opacity'),'.8');
+  assert.equal(pending.size,0);
+  controller.destroy();
+});
+
+test('reduced drilldown commits immediately without a temporary opacity or animation frame',async()=>{
+  const {controller}=setup();
+  let scheduled=0;
+  const nav=unwrap(createDrilldown(controller,{
+    root,levels:[detail],transition:{reducedMotion:'respect',getMedia:()=>({matches:true}),scheduler:{
+      now:()=>0,request(){scheduled++;return 1;},cancel(){},
+    }},
+  }));
+  unwrap(await nav.drillFeature('parent'));
+  assert.equal(controller.getData(),childData);
+  assert.equal(controller.getElement().style.getPropertyValue('opacity')??'','');
+  unwrap(nav.drillUp());
+  assert.equal(controller.getData(),rootData);
+  assert.equal(scheduled,0);
+  controller.destroy();
+});

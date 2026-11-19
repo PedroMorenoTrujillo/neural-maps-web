@@ -72,6 +72,16 @@ The optional scheduler implements `now()`, `request(callback)` and `cancel(handl
 
 ## Drilldown and framework attachment
 
-A source change cancels an existing motion. Applications can explicitly call `fadeIn()` after a new drilldown level has committed; the navigator itself continues to own source selection, loading, snapshots and cancellation. For example, an `onChange` observer can detect a completed level change, then request its fade. There is no automatic loop of source changes or inferred geometry transition.
+Pass `transition` to `createDrilldown` to fade each level once its source and camera have committed. The same options apply when drilling down and returning to an accepted ancestor. The navigator owns the fade and releases it when navigation is cancelled or superseded. The fade respects reduced motion, runs on the owning window and leaves stored camera, selection and source data intact.
 
-Angular consumers can attach the same owner in `mapReady`; static SSR output remains static. Other frameworks use the Web controller directly. This module does not claim geometry morphing, animated data interpolation, animated cluster membership, physical-device smoothness, screen-reader acceptance or complete Highcharts animation parity. Current validation uses deterministic Node/linkedom schedulers and simulated media/CSS resources; real browser and mobile acceptance remain separate checks.
+```ts
+const navigation = createDrilldown(controller, {
+  root,
+  levels,
+  transition: {duration: 240, easing: 'easeOut', reducedMotion: 'respect'},
+});
+```
+
+The operation result and breadcrumbs reflect the accepted level immediately. `transition: false` or an omitted option keeps navigation immediate. Loading a missing or invalid level leaves the current source visible. Applications can also create a separate motion owner for explicit camera operations and fades.
+
+Angular consumers can attach the same owner in `mapReady`; static SSR output remains static. Other frameworks use the Web controller directly. This module does not claim geometry morphing, animated data interpolation, animated cluster membership, physical-device smoothness, screen-reader acceptance or complete Highcharts animation parity. The deterministic tests and Chromium loopback fixture cover intermediate frames, exact camera endpoints, opacity restoration and native reduced-motion preference changes. Physical device acceptance remains separate.

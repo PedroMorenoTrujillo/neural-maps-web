@@ -55,7 +55,14 @@ export function createMapMotion(map:MapController,options:MapMotionOptions={}):M
   const root=map.getElement(),resolvedWindow=root.ownerDocument.defaultView;if(!resolvedWindow)return invalid('MOTION_WINDOW_UNAVAILABLE','The map requires its owning window.');const window=resolvedWindow,frameBudget=maxFrames as number,durationBudget=maxDuration as number;
   let scheduler:MapMotionScheduler|undefined;
   if(o.scheduler!==undefined){const s=o.scheduler as MapMotionScheduler;if(!s||typeof s.now!=='function'||typeof s.request!=='function'||typeof s.cancel!=='function')return invalid('INVALID_MOTION_SCHEDULER','Expected now/request/cancel scheduler functions.');scheduler={now:s.now.bind(s),request:s.request.bind(s),cancel:s.cancel.bind(s)};}
-  else if(typeof window.requestAnimationFrame==='function'&&typeof window.cancelAnimationFrame==='function'&&typeof window.performance?.now==='function')scheduler={now:()=>window.performance.now(),request:callback=>window.requestAnimationFrame(callback),cancel:handle=>window.cancelAnimationFrame(handle)};
+  else if(typeof window.requestAnimationFrame==='function'&&typeof window.cancelAnimationFrame==='function'&&typeof window.performance?.now==='function'){
+    // A frame's shared timeline timestamp can precede performance.now() sampled at start.
+    scheduler={
+      now:()=>window.performance.now(),
+      request:callback=>window.requestAnimationFrame(()=>callback(window.performance.now())),
+      cancel:handle=>window.cancelAnimationFrame(handle),
+    };
+  }
   let active:Run|undefined,destroyed=false,ready=false,requestId=0,applying=false,query:MapMotionMediaQuery|undefined,preferred=false;
   let state:MapMotionState=Object.freeze({status:'idle',requestId:0,kind:undefined,viewId:undefined,progress:0,duration:0,reduced:false,applied:false,reason:undefined});
   const removers:Array<()=>void>=[];
