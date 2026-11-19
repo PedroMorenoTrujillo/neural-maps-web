@@ -4,6 +4,8 @@ Independent JavaScript/TypeScript renderer for Neural Maps. Its runtime dependen
 
 Web owns SVG/Canvas rendering, pointer/touch/keyboard interaction, DOM lifecycle and SVG/CSV/PNG export. Prepared source geometry, camera math and picking stay in Core. Angular is an optional adapter in another repository; Web does not depend on it or on Neural Charts.
 
+Public optional entries are `/map`, `/data`, `/sonification`, `/motion`, `/responsive`, `/composition`, `/heatmap`, `/accessibility` and `/ssr`. Import `createMap` from `@neural-maps/web/map` to defer optional owners; the existing root remains a compatible broad barrel. `npm run check:modules` verifies real extracted package imports, strict types, SSR-safe import, exact dependencies and deferred chunks. See [optional-module contracts and measurements](docs/OPTIONAL-MODULES.md).
+
 ```ts
 import {createMap, prepareMap, preparePointLayer} from '@neural-maps/web';
 const geographic = prepareMap(input, {idProperty: 'code', source});

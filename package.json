@@ -18,6 +18,42 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./data": {
+      "types": "./dist/entries/data.d.ts",
+      "import": "./dist/entries/data.js"
+    },
+    "./sonification": {
+      "types": "./dist/entries/sonification.d.ts",
+      "import": "./dist/entries/sonification.js"
+    },
+    "./motion": {
+      "types": "./dist/entries/motion.d.ts",
+      "import": "./dist/entries/motion.js"
+    },
+    "./responsive": {
+      "types": "./dist/entries/responsive.d.ts",
+      "import": "./dist/entries/responsive.js"
+    },
+    "./composition": {
+      "types": "./dist/entries/composition.d.ts",
+      "import": "./dist/entries/composition.js"
+    },
+    "./heatmap": {
+      "types": "./dist/entries/heatmap.d.ts",
+      "import": "./dist/entries/heatmap.js"
+    },
+    "./accessibility": {
+      "types": "./dist/entries/accessibility.d.ts",
+      "import": "./dist/entries/accessibility.js"
+    },
+    "./ssr": {
+      "types": "./dist/entries/ssr.d.ts",
+      "import": "./dist/entries/ssr.js"
+    },
+    "./map": {
+      "types": "./dist/map.d.ts",
+      "import": "./dist/map.js"
     }
   },
   "scripts": {
@@ -25,11 +61,12 @@
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test --test-reporter=tap tests/*.test.mjs",
     "pack:local": "npm pack --ignore-scripts --pack-destination artifacts --cache artifacts/.npm-cache",
-    "check": "npm test && npm run pack:local && node tooling/verify-package.mjs && npm run check:table-examples",
+    "check": "npm test && npm run pack:local && node tooling/verify-package.mjs && npm run check:table-examples && npm run check:modules",
     "bundle:showcase": "npm run build && node tooling/bundle-showcase.mjs",
     "check:showcase": "node tooling/verify-showcase.mjs",
     "benchmark:points": "npm run build && node tooling/benchmark-points.mjs",
     "check:browser": "node tooling/verify-browser.mjs",
-    "check:table-examples": "node tooling/verify-tabular-examples.mjs"
+    "check:table-examples": "node tooling/verify-tabular-examples.mjs",
+    "check:modules": "node tooling/verify-optional-modules.mjs"
   }
 }
