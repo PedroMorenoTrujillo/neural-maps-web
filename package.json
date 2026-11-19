@@ -25,10 +25,11 @@
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test --test-reporter=tap tests/*.test.mjs",
     "pack:local": "npm pack --ignore-scripts --pack-destination artifacts --cache artifacts/.npm-cache",
-    "check": "npm test && npm run pack:local && node tooling/verify-package.mjs",
+    "check": "npm test && npm run pack:local && node tooling/verify-package.mjs && npm run check:table-examples",
     "bundle:showcase": "npm run build && node tooling/bundle-showcase.mjs",
     "check:showcase": "node tooling/verify-showcase.mjs",
     "benchmark:points": "npm run build && node tooling/benchmark-points.mjs",
-    "check:browser": "node tooling/verify-browser.mjs"
+    "check:browser": "node tooling/verify-browser.mjs",
+    "check:table-examples": "node tooling/verify-tabular-examples.mjs"
   }
 }
