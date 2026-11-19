@@ -42,3 +42,49 @@ test('invalid configuration and destroyed owners leave no listeners, timers or d
 test('destruction from a table error callback cannot schedule announcements after teardown',t=>{
  const first=unwrap(preparePointLayer([{id:'first',coordinate:[0,0],value:0}],{id:'points'})),s=setup(t,{pointLayers:[first]});let owner;owner=unwrap(createMapAccessibility(s.map,{table:{source:{type:'points',layerId:'points'},maxRows:1},onError:()=>owner.destroy()}));const larger=unwrap(preparePointLayer([...first.points,{id:'second',coordinate:[0,0],value:2}],{id:'points'}));unwrap(s.map.updateOptions({pointLayers:[larger]}));assert.equal(owner.getState().destroyed,true);assert.equal(owner.getElement().parentElement,null);assert.equal(s.clock.tasks.size,0);assert.equal(s.map.getElement().querySelector('.nm-map-accessibility'),null);const next=unwrap(createMapAccessibility(s.map));next.destroy();
 });
+
+test('the explorer exposes an owned heading and ordered source-aware item descriptions',t=>{
+ const points=unwrap(preparePointLayer([
+   {id:'zero',name:'<Marker>',coordinate:[0,0],value:0},
+   {id:'absent',name:'Absent',coordinate:[1,1]},
+   {id:'nil',name:'Null',coordinate:[2,2],value:null},
+ ],{id:'points'}));
+ const s=setup(t,{pointLayers:[points],title:'<Original title>',description:'Original map description'});
+ const owner=unwrap(createMapAccessibility(s.map,{
+   itemFormat:'{name} · {kind} · {availability}: {value} · {viewId}',
+   keyboard:{order:['points','regions']},table:{pageSize:1},
+ }));
+ const root=owner.getElement(),heading=root.querySelector('h2');
+ assert.equal(root.getAttribute('aria-labelledby'),heading.id);
+ assert.equal(heading.textContent,'<Original title> · exploración y datos');
+ assert(root.querySelector('[id$="-summary"]').textContent.startsWith('Original map description'));
+ const buttons=[...root.querySelectorAll('[data-map-a11y-item]')];
+ assert.deepEqual(buttons.slice(0,3).map(button=>button.textContent),[
+   '<Marker> · point · value: 0 · main',
+   'Absent · point · absent: sin medición · main',
+   'Null · point · null: nulo · main',
+ ]);
+ assert(!root.querySelector('marker'));
+ unwrap(owner.focusItem({kind:'point',layerId:'points',id:'absent'}));
+ owner.destroy();
+ assert.equal(s.document.activeElement,s.map.getElement().querySelector('.nm-map-surface'));
+ const pointOnly=unwrap(createMapAccessibility(s.map,{keyboard:{order:['points']}}));
+ assert.equal(pointOnly.getState().itemCount,3);
+ assert.equal(pointOnly.focusItem({kind:'region',id:'a'}).diagnostic.code,'A11Y_ITEM_UNAVAILABLE');
+ pointOnly.destroy();
+ assert.equal(createMapAccessibility(s.map,{keyboard:{order:['points','points']}}).status,'invalid');
+});
+
+test('navigation announcements observe accepted cameras and share the data announcement budget',t=>{
+ const s=setup(t),owner=unwrap(createMapAccessibility(s.map,{announcements:{navigation:true,debounceMs:50,minIntervalMs:250}}));
+ const status=owner.getElement().querySelector('[data-map-a11y-status]');
+ unwrap(s.map.setCamera({zoom:1.2,panX:0,panY:0}));
+ unwrap(s.map.updateOptions({data:[{featureId:'a',value:0}]}));
+ s.clock.tick(49);
+ assert.equal(status.textContent,'');
+ s.clock.tick(1);
+ assert.match(status.textContent,/Datos originales actualizados/);
+ assert.match(status.textContent,/Vista del mapa actualizada/);
+ owner.destroy();
+ assert.equal(s.clock.tasks.size,0);
+});

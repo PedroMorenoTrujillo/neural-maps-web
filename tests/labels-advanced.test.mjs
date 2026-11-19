@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import{parseHTML}from'linkedom';
 import{prepareMap,planWebMap,createMap,renderMapSvg,getMapLabels,preparePointLayer}from'../dist/index.js';
-import{mapViewPixel}from'@neural-maps/core';
+import{mapViewPixel,hitTestMap,sourceCoordinateToPixel}from'@neural-maps/core';
 const unwrap=r=>{assert.equal(r.status,'ok',r.diagnostic?.message);return r.value;},source={title:'Source labels',url:'local:',license:'Test',version:'1',attribution:'Unmodified sources'},ring=x=>[[x,-5],[x+10,-5],[x+10,5],[x,5],[x,-5]],data=unwrap(prepareMap({type:'FeatureCollection',features:[{type:'Feature',id:'land',properties:{name:'Land'},geometry:{type:'Polygon',coordinates:[ring(-5)]}},{type:'Feature',id:'island',properties:{name:'Island'},geometry:{type:'Polygon',coordinates:[ring(40)]}}]},{source})),inset={id:'islands',featureIds:['island'],geoBounds:{west:35,east:60,south:-10,north:10},viewport:{x:550,y:300,width:200,height:16,units:'pixels'}},near=(a,b)=>assert(Math.abs(a-b)<1e-8);
 function setup(t,options={}){const{document,window}=parseHTML('<html><body><div id="map"></div></body></html>'),map=unwrap(createMap(document.getElementById('map'),data,{width:800,height:480,projection:'equirectangular',...options}));t.after(()=>map.destroy());return{map,host:map.getElement(),window};}
 
@@ -46,4 +46,47 @@ test('owning ellipse crop keeps trying positions and never transfers a label int
 });
 test('label configuration snapshots ignore unknown metadata accessors and preserve the caller object',t=>{
  const s=setup(t);let invoked=0;const labels={allowOutside:true,rotation:15,get extra(){invoked++;throw Error('Unknown metadata getter');}};unwrap(s.map.updateOptions({labels}));assert.equal(invoked,0);assert(!Object.isFrozen(labels));assert.equal(s.map.captureState().options.labels.rotation,15);assert.equal(Object.hasOwn(s.map.captureState().options.labels,'extra'),false);
+});
+
+test('source name and original zero use an interior label anchor outside the source hole',()=>{
+ const region=unwrap(prepareMap({type:'FeatureCollection',features:[{
+   type:'Feature',id:'donut',properties:{name:'Original <island>',district:'North & West'},
+   geometry:{type:'Polygon',coordinates:[
+     [[-12,-12],[12,-12],[12,12],[-12,12],[-12,-12]],
+     [[-6,-6],[-6,6],[6,6],[6,-6],[-6,-6]],
+   ]},
+ }]},{source}));
+ const options={projection:'equirectangular',data:[{featureId:'donut',value:0}],labels:{
+   format:'{name}: {value} · {properties.district}',resolve:()=>undefined,formatter:()=>{throw Error('Format must have precedence');},
+ }};
+ const frame=unwrap(planWebMap(region,options,800));
+ const label=unwrap(getMapLabels(frame)).labels[0];
+ assert(label);
+ assert.equal(label.text,'Original <island>: 0 · North & West');
+ assert.equal(hitTestMap(frame,label.rootAnchor.x,label.rootAnchor.y)?.id,'donut');
+ const hole=sourceCoordinateToPixel(frame,[0,0]);
+ assert(hole);
+ assert.equal(hitTestMap(frame,hole.x,hole.y),undefined);
+ const svg=parseHTML(unwrap(renderMapSvg(region,options))).document;
+ assert.equal(svg.querySelector('[data-map-label]').textContent,label.text);
+ assert(!svg.querySelector('island'));
+ assert.equal(region.features[0].properties.district,'North & West');
+});
+
+test('auto contrast follows the painted solid fill and retains explicit color, halo and source availability',t=>{
+ const base={projection:'equirectangular',data:[{featureId:'land',value:null}],labels:{format:'{id}/{availability}/{value}',contrast:'auto'},appearance:{regionStyles:{land:{fill:'#101010'},island:{fill:'#fffafa'}}}};
+ const {map,host}=setup(t,base);
+ const read=()=>unwrap(getMapLabels(map.getFrame())).labels;
+ const initial=read();
+ assert.deepEqual(initial.map(label=>[label.context.id,label.text,label.color,label.haloColor]).sort(),[
+   ['island','island/absent/','#000000','#ffffff'],
+   ['land','land/null/null','#ffffff','#000000'],
+ ]);
+ assert(host.querySelector('[data-map-label]'));
+ const prior=map.getFrame();
+ assert.equal(map.updateOptions({labels:{format:42}}).status,'invalid');
+ assert.equal(map.getFrame(),prior);
+ unwrap(map.updateOptions({labels:{...base.labels,color:'#123456',haloColor:'#fedcba',resolve:c=>c.id==='land'?{format:false,text:'Own text'}:undefined}}));
+ assert.equal(read().find(label=>label.context.id==='land').text,'Own text');
+ for(const label of read())assert.deepEqual([label.color,label.haloColor],['#123456','#fedcba']);
 });

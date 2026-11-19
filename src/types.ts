@@ -15,6 +15,10 @@ export interface MapLabelRule {
   readonly connector?:false|MapLabelConnector;
   readonly positions?:readonly LabelPosition[];readonly offset?:XY;readonly distance?:number;
   readonly priority?:number|((context:MapItemContext)=>number);
+  /** Text template with source tokens. It takes precedence over formatter. False clears an inherited template. */
+  readonly format?:string|false;
+  /** Choose contrasting black/white text and halo from the entity's base fill. */
+  readonly contrast?:'auto';
   /** Plain text, including newlines. Null/false hides the label. */
   readonly formatter?:(context:MapItemContext)=>string|import('@neural-maps/core').LabelRichText|null|false;
 }
