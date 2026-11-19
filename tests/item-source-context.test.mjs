@@ -72,3 +72,30 @@ test('selection reentry never mixes old payloads with replacement source flags f
  {initial:{data:[{featureId:'land',value:0}]},replacement:{data:[{featureId:'land',value:null}]},callback:'onSelect',selector:'[data-feature="land"]'}
  ]){const s=mount(t,f.initial),events=[];s.map.subscribe(event=>events.push(event));let callbacks=0;ok(s.map.updateOptions({[f.callback]:()=>{callbacks++;ok(s.map.updateOptions(f.replacement));}}));const target=s.host.querySelector(f.selector),anchor=f.anchor?.(s)??sourceCoordinateToPixel(s.map.getFrame(),[0,0]);fire(s,target,'focusin');const before=s.formatted.length;fire(s,target,'click',anchor,{pointerType:'touch'});assert.equal(callbacks,1,f.callback);assert.equal(events.filter(event=>event.type==='selection').length,0,f.callback);assert.equal(s.formatted.length,before,f.callback+' stale formatter');assert.equal(s.tip.style.display,'none',f.callback);assert.equal(target.getAttribute('aria-describedby'),null,f.callback);}
 });
+
+test('single tooltips can format a layer, kind and explicit null independently',t=>{
+ const points=ok(preparePointLayer(cases.map(([id,value])=>({id,coordinate:[0,0],...(value===undefined?{}:{value})})),{id:'observations'}));
+ const flow=ok(prepareFlowLayer([{id:'flow',from:[-5,0],to:[5,0],weight:0}],{id:'routes'}));
+ const clusters=ok(preparePointLayer([{id:'a',coordinate:[3,3],value:1},{id:'b',coordinate:[3,3],value:3}],{id:'group',cluster:{enabled:true,cellSize:64}}));
+ const layers={observations:{formatter:context=>'Layer '+context.id}};
+ const s=mount(t,{pointLayers:[points,clusters],routeLayers:[flow],tooltip:{
+  formatter:context=>'Default '+context.id,
+  kinds:{
+   point:{formatter:context=>'Point '+context.id,nullFormatter:context=>'Explicit null '+context.id},
+   route:{formatter:context=>'Flow '+String(context.sourceValue)},
+   cluster:{formatter:context=>context.aggregate?'Count '+context.point.count:false},
+  },layers,
+ }});
+ const focus=(selector,text)=>{const target=s.host.querySelector(selector);assert(target,selector);fire(s,target,'focusin');assert.equal(s.tip.textContent,text);};
+ layers.observations.formatter=()=> 'Unaccepted caller change';
+ focus('[data-point="zero"]','Layer zero');
+ focus('[data-point="null"]','Explicit null null');
+ focus('[data-point="absent"]','Layer absent');
+ focus('[data-route="flow"]','Flow 0');
+ focus('[data-point][data-layer="group"]','Count 2');
+ const before=s.map.getFrame();let reads=0;
+ const rule={get formatter(){reads++;return ()=> 'Unexpected';}};
+ assert.equal(s.map.updateOptions({tooltip:{layers:{observations:rule}}}).status,'invalid');
+ assert.equal(s.map.getFrame(),before);
+ assert.equal(reads,0);
+});

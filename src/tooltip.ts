@@ -1,6 +1,6 @@
 import {originalItemContext} from './items.js';
 import type {MapDiagnostic,MapFrame,MapQueryOptions,MapResult,XY} from '@neural-maps/core';
-import type {MapItemContext,MapOptions,TooltipContent} from './types.js';
+import type {MapItemContext,MapOptions,MapTooltipFormatterRule,MapTooltipOptions,TooltipContent} from './types.js';
 import {getFrameMapAppearance} from './appearance.js';
 import {sharedTooltipQuery} from './shared-tooltip.js';
 import {mapInteractionRule} from './interaction.js';
@@ -8,6 +8,30 @@ import {readTooltipContent,tooltipContentFragment} from './tooltip-content.js';
 const invalid=(message:string):MapResult<never>=>({status:'invalid',diagnostic:{code:'INVALID_TOOLTIP_OPTIONS',message,path:'options.tooltip'}});
 const emptyShared:MapQueryOptions=Object.freeze({});
 const queryKinds=new Set(['region','area','tile','point','bubble','cluster','route','marker']);
+function plainRecord(value:unknown):value is Record<string,unknown>{
+ return !!value&&typeof value==='object'&&!Array.isArray(value)&&[Object.prototype,null].includes(Object.getPrototypeOf(value))&&
+   Object.getOwnPropertyNames(value).every(key=>'value' in Object.getOwnPropertyDescriptor(value,key)!);
+}
+function validFormatterRules(value:unknown,kinds:boolean):boolean{
+ if(value===undefined)return true;
+ if(!plainRecord(value))return false;
+ const entries=Object.entries(value);
+ if(entries.length>(kinds?queryKinds.size:1000))return false;
+ return entries.every(([id,rule])=>
+  (kinds?queryKinds.has(id):id.trim().length>0&&id.length<=2048)&&plainRecord(rule)&&
+  Object.getOwnPropertyNames(rule).every(key=>
+    (key==='formatter'||key==='nullFormatter')&&(rule[key]===undefined||typeof rule[key]==='function')));
+}
+function itemFormatter(config:MapTooltipOptions|undefined,item:MapItemContext):MapTooltipFormatterRule['formatter']{
+ if(!config)return;
+ const kind=config.kinds?.[item.kind];
+ const layer=item.layerId&&config.layers&&Object.hasOwn(config.layers,item.layerId)?config.layers[item.layerId]:undefined;
+ if(item.availability==='null'){
+  const nullFormatter=layer?.nullFormatter??kind?.nullFormatter??config.nullFormatter;
+  if(nullFormatter)return nullFormatter;
+ }
+ return layer?.formatter??kind?.formatter??config.formatter;
+}
 function validShared(value:unknown):boolean{
  if(value===undefined||typeof value==='boolean')return true;if(!value||typeof value!=='object'||Array.isArray(value))return false;
  const o=value as Record<string,unknown>;if(Object.getPrototypeOf(o)!==Object.prototype&&Object.getPrototypeOf(o)!==null||Object.keys(o).some(key=>!('value' in Object.getOwnPropertyDescriptor(o,key)!)))return false;if(Object.keys(o).some(key=>!['kinds','layers','excludeLayers','tolerance','maxItems'].includes(key)))return false;
@@ -17,7 +41,10 @@ function validShared(value:unknown):boolean{
  for(const key of ['layers','excludeLayers']){const list=o[key];if(list!==undefined&&(!Array.isArray(list)||list.length>1000||!dense(list)||new Set(list).size!==list.length||list.some(layer=>typeof layer!=='string'||!layer.trim()||layer.length>2048)))return false;}return true;
 }
 export function validateTooltip(options:MapOptions):MapResult<true>{
-  const value=options.tooltip;if(value===undefined)return {status:'ok',value:true};if(!value||typeof value!=='object'||Array.isArray(value))return invalid('Expected tooltip options.');
+  if(options.tooltip===undefined)return {status:'ok',value:true};
+  if(!plainRecord(options.tooltip))return invalid('Expected tooltip options with plain data properties.');
+  const value=options.tooltip as MapTooltipOptions;
+  if(value.nullFormatter!==undefined&&typeof value.nullFormatter!=='function'||!validFormatterRules(value.kinds,true)||!validFormatterRules(value.layers,false))return invalid('Expected bounded tooltip formatter rules by kind or layer.');
   for(const key of ['showDelay','hideDelay','stickOnContact'] as const){const descriptor=Object.getOwnPropertyDescriptor(value,key);if(descriptor?!('value'in descriptor):key in value)return invalid('Tooltip timing options must be own data properties.');}
   for(const delay of [value.showDelay,value.hideDelay])if(delay!==undefined&&(!Number.isInteger(delay)||delay<0||delay>60000))return invalid('Tooltip delays must be integer milliseconds from 0 to 60000.');
   if(value.stickOnContact!==undefined&&typeof value.stickOnContact!=='boolean')return invalid('stickOnContact must be boolean.');
@@ -43,7 +70,12 @@ export function mapTooltip(element:HTMLElement,viewport:HTMLElement,frame:()=>Ma
     try{
       if(config?.shared){const at=sample??anchor;if(!at){hide();return;}const result=shared.query(currentFrame,at.x,at.y,typeof config.shared==='object'?config.shared:emptyShared,interaction);if(result.status==='invalid'){error(result.diagnostic.code,result.diagnostic.message);return;}sharedContext=result.value;if(!sharedContext.items.length){hide();return;}
         content=config.sharedFormatter?config.sharedFormatter(sharedContext):{title:sharedContext.primary?.name,lines:[...sharedContext.items.map(item=>item.layerName+' · '+item.name+(item.aggregate?' · Agregado':'')+': '+(item.availability==='absent'?'Sin valor':item.availability==='null'?'Sin datos (null)':formatNumber(item.value))),...(sharedContext.truncated?['Hay más elementos. Aumenta tooltip.shared.maxItems para consultarlos.']:[])]};
-      }else{if(!context){hide();return;}const original=originalItemContext(context,options());content=config?.formatter?config.formatter(original):original.name+(original.aggregate?' · Agregado':'')+' · '+(original.availability==='absent'?'Sin valor':original.availability==='null'?'Sin datos (null)':formatNumber(original.value));}
+      }else{
+        if(!context){hide();return;}
+        const original=originalItemContext(context,options());
+        const formatter=itemFormatter(config,original);
+        content=formatter?formatter(original):original.name+(original.aggregate?' · Agregado':'')+' · '+(original.availability==='absent'?'Sin valor':original.availability==='null'?'Sin datos (null)':formatNumber(original.value));
+      }
     }catch{if(active())error('TOOLTIP_FORMATTER_FAILED','The tooltip formatter failed.');return;}
     if(!active())return;
     if(content===null||content===false){hide();return;}const parsed=readTooltipContent(content,!!sharedContext);if(parsed.status==='invalid'){error(parsed.diagnostic.code,parsed.diagnostic.message);return;}

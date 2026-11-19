@@ -41,15 +41,22 @@ export interface TooltipTextRun {
 export interface TooltipRichText {readonly runs:readonly TooltipTextRun[];}
 export type TooltipText=string|TooltipRichText;
 export interface TooltipContent {readonly title?:TooltipText;readonly lines:readonly TooltipText[];}
-export interface MapTooltipOptions {
+export interface MapTooltipFormatterRule {
+  /** Text or structured text only. Returning null/false suppresses the tooltip. */
+  readonly formatter?:(context:MapItemContext)=>string|TooltipContent|null|false;
+  /** Applies to explicit null observations. Omitted observations use the regular formatter. */
+  readonly nullFormatter?:MapTooltipFormatterRule['formatter'];
+}
+export interface MapTooltipOptions extends MapTooltipFormatterRule {
   readonly enabled?:boolean;readonly position?:'pointer'|'point'|'fixed';readonly fixedPosition?:'top-left'|'top-right'|'bottom-left'|'bottom-right';
   readonly offset?:number;readonly maxWidth?:number;readonly touch?:boolean;
   /** Optional initial pointer-hover and normal pointer-leave delays, in milliseconds (0–60000). Focus/taps remain immediate. */
   readonly showDelay?:number;readonly hideDelay?:number;
   /** Retain the current tooltip while the pointer travels to or contacts its text. */
   readonly stickOnContact?:boolean;
-  /** Text or structured text only. Returning null/false suppresses the tooltip. */
-  readonly formatter?:(context:MapItemContext)=>string|TooltipContent|null|false;
+  /** Single-item formatters, resolved by layer, kind, then map. Shared tooltips use sharedFormatter. */
+  readonly kinds?:Readonly<Partial<Record<MapItemKind,MapTooltipFormatterRule>>>;
+  readonly layers?:Readonly<Record<string,MapTooltipFormatterRule>>;
   /** Include one topmost item per visible layer in the topmost owning view. */
   readonly shared?:boolean|import('@neural-maps/core').MapQueryOptions;
   readonly sharedFormatter?:(context:import('./shared-tooltip.js').MapSharedTooltipContext)=>string|TooltipContent|null|false;
