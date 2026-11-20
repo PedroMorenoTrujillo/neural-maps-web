@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {parseHTML} from 'linkedom';
 import {prepareMap,preparePointLayer,prepareAreaLayer,prepareTileLayer,prepareRouteLayer,createMap} from '../dist/index.js';
-import {createSonification} from '../dist/sonification.js';
+import {createSonification,createSonificationComposition} from '../dist/sonification.js';
 const unwrap=result=>{assert.equal(result.status,'ok',result.diagnostic?.message);return result.value;},source={title:'Original',url:'local:',license:'Test',version:'1',attribution:'Original source'};
 const data=unwrap(prepareMap({type:'FeatureCollection',features:['zero','missing','ten'].map(id=>({type:'Feature',id,properties:{name:'Original '+id},geometry:null}))},{source})),measurements=[{featureId:'zero',value:0},{featureId:'missing',value:null},{featureId:'ten',value:10},{featureId:'unknown-source-key',value:99}];
 class Clock {
@@ -192,4 +192,68 @@ test('tiles, regions and routes expose source units and callback cancellation pr
  const player=unwrap(createSonification(s.map,{mapping:()=>{if(ready)player.stop();}}));
  ready=true;assert.equal((await player.play()).diagnostic.code,'SONIFICATION_CANCELLED');assert.equal(s.contexts.length,0);
  player.destroy();
+});
+
+test('simultaneous source tracks use one clock with scoped IDs, per-track settings and bounded cues',async t=>{
+ const cities=unwrap(preparePointLayer([{id:'zero',value:5,coordinate:[1,1]}],{id:'cities'}));
+ const s=setup(t,{pointLayers:[cities]}),notes=[];
+ const player=unwrap(createSonificationComposition(s.map,{order:'simultaneous',volume:1,onNote:event=>notes.push([event.trackId,event.id]),tracks:[
+  {id:'regions',timeline:{gapMs:30,noteDurationMs:210},mapping:({id})=>({pan:-1,speech:'Región '+id}),waveform:'triangle'},
+  {id:'cities',source:{type:'points',layerId:'cities'},timeline:{noteDurationMs:100},mapping:({position})=>({pan:1,pitchValue:position[0]}),waveform:'square',
+   earcons:[{id:'city-cue',frequency:1000,when:()=>true}]}
+ ]}));
+ const score=player.getTimeline();
+ assert.equal(s.contexts.length,0);assert.equal(s.clock.tasks.size,0);
+ assert.deepEqual(score.events.map(e=>[e.trackId,e.id,e.startMs,e.pan]),[['regions','zero',0,-1],['cities','zero',0,1],['regions','ten',240,-1]]);
+ assert.equal((await player.playPoint('zero')).diagnostic.code,'SONIFICATION_EVENT_AMBIGUOUS');
+ assert.equal(s.contexts.length,0);
+ unwrap(await player.play());const audio=s.contexts[0];
+ assert.equal(s.contexts.length,1);assert.equal(audio.oscillators.length,2);
+ assert.deepEqual(audio.oscillators.map(node=>node.starts[0]),[.02,.02]);
+ assert.deepEqual(audio.oscillators.map(node=>node.type),['triangle','square']);
+ assert.deepEqual(audio.gains.map(node=>node.gain.calls.find(call=>call.kind==='ramp').value),[.4,.4]);
+ s.clock.tick(23);assert.deepEqual(notes,[['regions','zero'],['cities','zero']]);assert.equal(audio.oscillators.length,3);
+ assert.equal(player.getState().activeTrackId,'cities');
+ player.stop();assert(audio.oscillators.every(node=>node.disconnected));
+ notes.length=0;
+ unwrap(await player.playPoint('zero','cities'));s.clock.tick(125);
+ assert.deepEqual(notes,[['cities','zero']]);
+ assert.equal(player.getState().activeSourceId,'zero');assert.equal(player.getState().activeTrackId,'cities');
+ assert.equal(player.getState().status,'finished');assert.equal(s.contexts.length,1);
+ player.destroy();
+});
+
+test('sequential and simultaneous context tracks speak only on playback and preserve source updates and seek',async t=>{
+ const points=unwrap(preparePointLayer([{id:'fast',value:4,coordinate:[1,1]}],{id:'cities'}));
+ const s=setup(t,{pointLayers:[points]}),errors=[],notes=[],spoken=[];
+ const speech={status:'idle',stopCalls:0,getState(){return {status:this.status};},speak(event){this.status='speaking';spoken.push([event.trackId,event.speech]);return {status:'ok',value:undefined};},stop(){this.status='idle';this.stopCalls++;}};
+ const regions={id:'regions',timeline:{noteDurationMs:240,gapMs:30}};
+ const context={id:'context',source:{type:'points',layerId:'cities'},tone:false,timeline:{noteDurationMs:30},mapping:({id})=>({speech:'Punto original '+id}),speakWhen:()=>true};
+ assert.equal(createSonificationComposition(s.map,{tracks:[regions,context]}).diagnostic.code,'INVALID_SONIFICATION_SPEECH_OPTIONS');
+ const sequential=unwrap(createSonificationComposition(s.map,{speech,tracks:[regions,context],gapMs:25}));
+ assert.equal(sequential.getTimeline().tracks[1].offsetMs,535);
+ assert.deepEqual(spoken,[]);assert.equal(s.contexts.length,0);
+ unwrap(await sequential.seek(535));assert.deepEqual(spoken,[]);assert.equal(s.contexts.length,0);
+ unwrap(await sequential.resume());s.clock.tick(80);
+ assert.equal(s.contexts[0].oscillators.length,0);
+ assert.deepEqual(spoken,[['context','Punto original fast']]);
+ assert.equal(sequential.getState().status,'finished');assert.equal(speech.status,'speaking');
+ sequential.stop();assert.equal(speech.stopCalls,1);sequential.destroy();
+ const parallel=unwrap(createSonificationComposition(s.map,{order:'simultaneous',speech,tracks:[regions,context],onNote:event=>notes.push(event.trackId),onError:error=>errors.push(error.code)}));
+ unwrap(await parallel.seek(150));unwrap(await parallel.resume());s.clock.tick(40);
+ assert.deepEqual(notes,['regions']);assert.deepEqual(errors,[]);assert.equal(parallel.getState().status,'playing');
+ const replacement=unwrap(preparePointLayer(points.points,{id:'cities'}));
+ unwrap(s.map.updateOptions({pointLayers:[replacement]}));s.clock.tick(30);
+ assert.equal(parallel.getState().status,'idle');assert.equal(errors.at(-1),'SONIFICATION_SOURCE_CHANGED');
+ parallel.destroy();assert.equal(s.clock.tasks.size,0);
+});
+
+test('reentrant composition destruction wins during caller-owned speech stop',async t=>{
+ const s=setup(t);let player;
+ const speaker={status:'idle',getState(){return {status:this.status};},speak(){this.status='speaking';return {status:'ok',value:undefined};},stop(){this.status='idle';player.destroy();}};
+ player=unwrap(createSonificationComposition(s.map,{order:'simultaneous',speech:speaker,tracks:[{id:'music'},{id:'context',tone:false,speakWhen:()=>true}]}));
+ unwrap(await player.play());s.clock.tick(25);
+ assert.equal(speaker.status,'speaking');assert.equal(player.getState().status,'playing');
+ player.stop();
+ assert.equal(player.getState().status,'destroyed');assert.equal(s.clock.tasks.size,0);assert.equal(s.contexts[0].closeCalls,1);
 });

@@ -14,8 +14,9 @@ export type {PointImageDefinition,PointImageGlyph,PointImageGlyphInput} from './
 export type {PointImageResources,PointImageResourcesOptions,PointImageResourcesState,PointImageBinding,PointImageSource,PointImageStatus,PointImageResourceState,PointImageLoadOptions,PointImageDecoder,PointImageDecodeContext,DecodedPointImage} from './point-image-types.js';
 export {configureMapCache,releaseMapCaches,getMapCacheStats,getBaseMapFeature,getPreparedPoint,getVisiblePointIndex,preparePlanarMap,preparePlanarPaths,flattenSvgPath,importSvgMap,parseSvgTransform,prepareMapSeries,prepareProviderRasterLayer,getRasterProviderInfo,rasterProviderNames,sourceCoordinateToPixel,pixelToSourceCoordinate,projectedToPixel,pixelToProjected,pixelToLonLat,lonLatToPixel,normalizeMapRows,readMapTable,transformMapTable,exportSonificationWav,exportSonificationMidi,prepareSonificationTimeline,prepareMapAnchor,resolveMapAnchor,pointSymbols,pointSymbolVertices,pointSymbolPath,pointSymbolContains,createProjection,registerProjection,parseCsv,readMapCsv,prepareMap,prepareRasterLayer,prepareFlowLayer,rebindFlowLayer,prepareRegionBubbleLayer,prepareTileLayer,prepareAreaLayer,prepareGeoHeatmapLayer,preparePointLayer,preparePositionedPointLayer,patchPointLayer,prepareRouteLayer,joinMapData} from '@neural-maps/core';
 export {prepareAnnotationLayer,getMapAnnotations,readAnnotationsJson} from './annotations.js';
-export {createSonification} from './sonification.js';
-export type {MapSonificationOptions,MapSonificationState,MapSonification,SonificationSource,SonificationObservation,SonificationDiagnostic,SonificationEarcon} from './sonification.js';
+export {createSonification,createSonificationComposition} from './sonification.js';
+export {prepareSonificationComposition} from '@neural-maps/core';
+export type {MapSonificationOptions,MapSonificationState,MapSonification,MapSonificationTrackOptions,MapSonificationComposition,MapSonificationCompositionOptions,SonificationSource,SonificationObservation,SonificationDiagnostic,SonificationEarcon} from './sonification.js';
 export {getMapLabels} from './labels.js';
 export {getColorLegends,colorLegendViewport} from './color-legends.js';
 export {createColorScaleSampler,prepareHiddenColorClasses} from '@neural-maps/core';

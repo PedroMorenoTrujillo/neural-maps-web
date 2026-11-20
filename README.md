@@ -177,6 +177,30 @@ Optional `earcons` contain at most sixteen rules `{id, when(event), frequency, v
 
 `createSonificationSpeech({synthesis, ownership: 'exclusive', createUtterance, ...})` is a separate opt-in owner with explicit `speak(originalEvent)`, `stop()`, `destroy()` and `getState()`. It requires an injected speech provider and a factory returning a fresh utterance. A supplied formatter takes precedence over mapped `event.speech`, then the default reads the original name and measurement. The voice can come from the provider's `getVoices()` list. Language, rate, pitch and volume are configurable, with a default fifteen-second duration budget. New requests replace this owner's active speech, and stale callbacks cannot finish a replacement.
 
+### Two or more sources on one clock
+
+`createSonificationComposition(map, options)` uses the same playback controls for two to eight source tracks. Each track accepts its own mapping, timing, instrument, gain and earcons. Use `order: 'simultaneous'` to overlap tracks or `order: 'sequential'` with an optional `gapMs`. Playback state exposes `activeTrackId`. When two layers use the same source ID, call `playPoint(sourceId, trackId)` to select one event.
+
+```ts
+import {createSonificationComposition,exportSonificationWav} from '@neural-maps/web/sonification'
+
+const result = createSonificationComposition(map, {
+  order: 'simultaneous',
+  volume: 0.15,
+  tracks: [
+    {id: 'regions', source: {type: 'map'}, waveform: 'triangle'},
+    {id: 'cities', source: {type: 'points', layerId: 'cities'}, volume: 0.6,
+      timeline: {instrument: {harmonics: [0.7, 0.3], midiProgram: 8}}}
+  ]
+})
+if (result.status === 'ok') {
+  const score = result.value.getTimeline()
+  if (score) exportSonificationWav(score, {volume: 0.15})
+}
+```
+
+Supply a reserved caller-owned speech owner and a track's `speakWhen(event)` predicate to read selected mapped context during explicit playback. `tone: false` permits a track dedicated to context. If the provider is already reading a cue, subsequent speech cues are skipped while their timing and data events continue. Pause, stop, seek and teardown cancel composition-owned speech. The last active utterance can finish when music ends. WAV and MIDI export note tracks, and context-only tracks retain silence. Live earcons, platform speech and provider voice selection run in Web.
+
 Native `SpeechSynthesis` has no API to cancel an individual utterance. Consequently the application must reserve the supplied queue exclusively for this owner and must not enqueue unrelated speech on it while reserved. Shared ownership and a provider that is already speaking/pending are rejected. If the idle owner detects foreign queued speech, it returns a diagnostic without cancelling it. Cancellation is called only while this owner has an active utterance; destruction releases the reservation. This exclusive-queue contract cannot protect unrelated speech enqueued externally in violation of that reservation. The module does not attach automatic speech to map selection or playback; applications choose explicit user-triggered integration. Browser voices, user activation policies and physical-device acceptance still require browser validation.
 
 ## Published Google Sheets CSV
