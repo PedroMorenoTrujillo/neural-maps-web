@@ -44,3 +44,27 @@ test('invalid scoped updates are atomic and nested getters are never invoked',()
  for(const appearance of invalid){assert.equal(map.updateOptions({appearance}).status,'invalid');assert(map.getFrame()===frame);assert(host.querySelector('[data-feature="a"]')===node);assert.equal(map.exportSvg().replace(/nm-map-\d+/g,'owner'),before.replace(/nm-map-\d+/g,'owner'));}assert.equal(getterCalls,0);
  const huge=Object.fromEntries(Array.from({length:50001},(_,i)=>['id-'+i,{}]));assert.equal(resolveMapAppearance({appearance:{regionStyles:huge,source:{regionStyles:huge}}}).status,'invalid');map.destroy();
 });
+
+test('semantic region classes resolve in state order and materialize in live and exported SVG',()=>{
+ const classification={
+   regionClasses:{coast:{fill:'#2c7a7b',states:{selected:{strokeWidth:4}}},priority:{stroke:'#31465a',states:{selected:{stroke:'#bb2211'}}}},
+   regionClassNames:{a:['coast','priority'],b:'coast'},
+   areaLayers:{left:{regionClassNames:{a:[]}}}
+ };
+ const {map,host}=setup({appearance:classification});
+ const node=host.querySelector('[data-feature="a"]'),layer=area(host,'left');
+ assert(node.classList.contains('nm-style-coast'));assert(node.classList.contains('nm-style-priority'));
+ assert.equal(node.getAttribute('fill'),'#2c7a7b');assert.equal(node.getAttribute('stroke'),'#31465a');
+ assert(!layer.classList.contains('nm-style-coast'));
+ map.select('a');
+ assert.equal(node.getAttribute('stroke'),'#bb2211');assert.equal(node.getAttribute('stroke-width'),'4');
+ const exported=parseHTML(map.exportSvg()).document.querySelector('[data-feature="a"]');
+ assert.equal(exported.getAttribute('data-region-style'),'nm-style-coast nm-style-priority');assert.equal(exported.getAttribute('stroke'),'#bb2211');
+ const frame=map.getFrame();
+ assert.equal(map.updateOptions({appearance:{...classification,regionClassNames:{a:'bad\" class'}}}).status,'invalid');
+ assert.equal(map.getFrame(),frame);assert.strictEqual(host.querySelector('[data-feature="a"]'),node);
+ ok(map.updateOptions({appearance:{...classification,regionClassNames:{a:'priority'}}}));
+ assert.equal(node.classList.contains('nm-style-coast'),false);assert(node.classList.contains('nm-style-priority'));
+ assert.equal(map.getData(),mapData);
+ map.destroy();
+});

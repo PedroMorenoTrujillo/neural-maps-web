@@ -19,6 +19,8 @@ export interface MapRegionAppearance extends RegionStyle {readonly states?:MapRe
 export interface MapRegionLayerAppearance {
   readonly regions?:MapRegionAppearance;
   readonly regionStyles?:Readonly<Record<string,MapRegionAppearance>>;
+  /** An empty list clears the default class assignment for this feature in this layer. */
+  readonly regionClassNames?:Readonly<Record<string,string|readonly string[]>>;
 }
 export interface MapCreditOptions {readonly enabled?:boolean;readonly text?:string;readonly href?:string;readonly fontSize?:number;}
 /** Optional outline around the hovered or keyboard-focused point glyph. */
@@ -31,6 +33,9 @@ export interface MapAppearanceOptions {
   /** Optional outline on hover or keyboard focus, aligned to the tile footprint. */
   readonly tileHover?:Omit<MapPointHoverOptions,'padding'>|false;
   readonly regions?:MapRegionAppearance;readonly regionStyles?:Readonly<Record<string,MapRegionAppearance>>;
+  /** Named paint rules applied before per-feature overrides and materialized in exports. */
+  readonly regionClasses?:Readonly<Record<string,MapRegionAppearance>>;
+  readonly regionClassNames?:Readonly<Record<string,string|readonly string[]>>;
   /** Scoped overrides distinguish the base source from area layers sharing the same feature IDs. */
   readonly source?:MapRegionLayerAppearance;
   readonly areaLayers?:Readonly<Record<string,MapRegionLayerAppearance>>;
@@ -44,9 +49,11 @@ export interface ResolvedMapAppearance {
   readonly pointHover:Readonly<Required<MapPointHoverOptions>>|undefined;
   readonly tileHover:Readonly<Required<Omit<MapPointHoverOptions,'padding'>>>|undefined;
   readonly regions:MapRegionAppearance;readonly regionStyles:Readonly<Record<string,MapRegionAppearance>>;readonly hasHoverStates:boolean;readonly hasInactiveStates:boolean;
+  readonly regionClasses:Readonly<Record<string,MapRegionAppearance>>;
+  readonly regionClassNames:Readonly<Record<string,string|readonly string[]>>;
   readonly source:MapRegionLayerAppearance;readonly areaLayers:Readonly<Record<string,MapRegionLayerAppearance>>;
 }
-export interface ResolvedRegionStyle {readonly fill:string;readonly stroke:string;readonly strokeWidth:number;readonly opacity:number;readonly dash:readonly number[];readonly state:MapRegionState;readonly shadowFilter?:string;}
+export interface ResolvedRegionStyle {readonly fill:string;readonly stroke:string;readonly strokeWidth:number;readonly opacity:number;readonly dash:readonly number[];readonly state:MapRegionState;readonly shadowFilter?:string;readonly className?:string;}
 export type MapRegionGeometry='area'|'line'|'point';
 type Palette=Required<Omit<MapTheme,'base'>>;
 const palettes:Readonly<Record<MapThemeName,Palette>>=Object.freeze({
@@ -64,6 +71,8 @@ function font(value:unknown):string{const family=text(value,'theme.fontFamily',2
 function link(value:unknown,path:string):string{const raw=text(value,path),url=(()=>{try{return new URL(raw);}catch{return undefined;}})();if(!url||!['https:','http:'].includes(url.protocol)||url.username||url.password)return fail('Credit links require an HTTP(S) URL without credentials.',path);return url.href;}
 const emptyDash:readonly number[]=Object.freeze([]),emptyStyle:MapRegionAppearance=Object.freeze({}),emptyStyles:Readonly<Record<string,MapRegionAppearance>>=Object.freeze(Object.create(null));
 const emptyLayer:MapRegionLayerAppearance=Object.freeze({}),emptyLayers:Readonly<Record<string,MapRegionLayerAppearance>>=Object.freeze(Object.create(null));
+const classToken=/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
+const emptyClassNames:NonNullable<MapRegionLayerAppearance['regionClassNames']>=Object.freeze(Object.create(null));
 const shadowFilters=new WeakMap<MapRegionShadow,string>();
 function regionShadow(raw:unknown,path:string):false|Readonly<Required<MapRegionShadow>> {
   if(raw===false)return false;
@@ -100,8 +109,32 @@ export function resolveMapAppearance(options:MapAppearanceInput={}):MapResult<Re
   let styleCount=0,hasHoverStates=!!regions.states?.hover,hasInactiveStates=!!regions.states?.inactive;
   function checkedStyle(value:unknown,path:string):MapRegionAppearance{if(++styleCount>100000)return fail('Region style count exceeds the shared 100,000-style budget.',path);const result=style(value,path);hasHoverStates||=!!result.states?.hover;hasInactiveStates||=!!result.states?.inactive;return result;}
   function styles(value:unknown,path:string):Readonly<Record<string,MapRegionAppearance>>{if(value===undefined)return emptyStyles;const raw=record(value,path),ids=Object.keys(raw);if(ids.length>100000-styleCount)return fail('Region style count exceeds the shared 100,000-style budget.',path);const output:Record<string,MapRegionAppearance>=Object.create(null);for(const id of ids){if(!id.trim()||id.length>2048)return fail('Invalid region style identity.',path);output[id]=checkedStyle(raw[id],path+'['+id+']');}return Object.freeze(output);}
-  function scoped(value:unknown,path:string):MapRegionLayerAppearance{if(value===undefined)return emptyLayer;const raw=record(value,path);for(const key of Object.keys(raw))if(key!=='regions'&&key!=='regionStyles')return fail('Unknown region-layer appearance field.',path+'.'+key);return Object.freeze({regions:raw.regions===undefined?emptyStyle:checkedStyle(raw.regions,path+'.regions'),regionStyles:styles(raw.regionStyles,path+'.regionStyles')});}
-  const regionStyles=styles(input.regionStyles,'appearance.regionStyles'),source=scoped(input.source,'appearance.source');let areaLayers=emptyLayers;
+  function classNames(value:unknown,path:string):NonNullable<MapRegionLayerAppearance['regionClassNames']>{
+    if(value===undefined)return emptyClassNames;
+    const raw=record(value,path),output:Record<string,readonly string[]>=Object.create(null);
+    for(const [id,input] of Object.entries(raw)){
+      if(++styleCount>100000||!id.trim()||id.length>2048)return fail('Invalid or excessive region class assignments.',path);
+      const names=typeof input==='string'?[input]:input;
+      if(!Array.isArray(names)||names.length>8)return fail('Expected up to eight class names per region.',path);
+      const accepted=new Set<string>();
+      for(let i=0;i<names.length;i++){
+        const descriptor=Object.getOwnPropertyDescriptor(names,String(i)),name=descriptor&&'value'in descriptor?descriptor.value:undefined;
+        if(typeof name!=='string'||!classToken.test(name))return fail('Invalid region class name.',path);
+        accepted.add(name);
+      }
+      output[id]=Object.freeze([...accepted]);
+    }
+    return Object.freeze(output);
+  }
+  function scoped(value:unknown,path:string):MapRegionLayerAppearance{
+    if(value===undefined)return emptyLayer;
+    const raw=record(value,path);
+    for(const key of Object.keys(raw))if(key!=='regions'&&key!=='regionStyles'&&key!=='regionClassNames')return fail('Unknown region-layer appearance field.',path+'.'+key);
+    return Object.freeze({regions:raw.regions===undefined?emptyStyle:checkedStyle(raw.regions,path+'.regions'),regionStyles:styles(raw.regionStyles,path+'.regionStyles'),regionClassNames:classNames(raw.regionClassNames,path+'.regionClassNames')});
+  }
+  const regionClasses=styles(input.regionClasses,'appearance.regionClasses');
+  for(const key of Object.keys(regionClasses))if(!classToken.test(key))return fail('Invalid region class name.','appearance.regionClasses');
+  const regionClassNames=classNames(input.regionClassNames,'appearance.regionClassNames'),regionStyles=styles(input.regionStyles,'appearance.regionStyles'),source=scoped(input.source,'appearance.source');let areaLayers=emptyLayers;
   if(input.areaLayers!==undefined){const raw=record(input.areaLayers,'appearance.areaLayers'),ids=Object.keys(raw);if(ids.length>1024)return fail('Area appearance count exceeds its 1,024-layer budget.','appearance.areaLayers');const output:Record<string,MapRegionLayerAppearance>=Object.create(null);for(const id of ids){if(!id.trim()||id.length>2048)return fail('Invalid area layer identity.','appearance.areaLayers');output[id]=scoped(raw[id],'appearance.areaLayers['+id+']');}areaLayers=Object.freeze(output);}
   const credit=input.credits===undefined||input.credits===false?undefined:record(input.credits,'appearance.credits');if(credit?.enabled!==undefined&&typeof credit.enabled!=='boolean')return fail('Expected a credit enabled flag.','appearance.credits.enabled');
   const hover=input.pointHover===undefined||input.pointHover===false?undefined:record(input.pointHover,'appearance.pointHover');
@@ -117,7 +150,7 @@ export function resolveMapAppearance(options:MapAppearanceInput={}):MapResult<Re
     stroke:tile.stroke===undefined?palette.selection:color(tile.stroke,'appearance.tileHover.stroke'),
     strokeWidth:tile.strokeWidth===undefined?2:number(tile.strokeWidth,1,12,'appearance.tileHover.strokeWidth'),
   });
-  const result:ResolvedMapAppearance=Object.freeze({background:input.background===undefined?palette.background:color(input.background,'appearance.background'),surface:palette.surface,borderColor:border.color===undefined?palette.border:color(border.color,'appearance.border.color'),textColor:palette.text,mutedTextColor:palette.mutedText,accentColor:palette.accent,selectionColor:palette.selection,regionStroke:palette.regionStroke,tooltipBackground:palette.tooltipBackground,tooltipText:palette.tooltipText,contrastText:palette.contrastText,fontFamily:palette.fontFamily,borderWidth:border.width===undefined?0:number(border.width,0,16,'appearance.border.width'),borderRadius:border.radius===undefined?12:number(border.radius,0,128,'appearance.border.radius'),spacing:input.spacing===undefined?undefined:number(input.spacing,0,512,'appearance.spacing'),credits:Object.freeze({enabled:credit!==undefined&&credit.enabled!==false,text:credit?.text===undefined?undefined:text(credit.text,'appearance.credits.text'),href:credit?.href===undefined?undefined:link(credit.href,'appearance.credits.href'),fontSize:credit?.fontSize===undefined?10:number(credit.fontSize,8,24,'appearance.credits.fontSize')}),regions,regionStyles,source,areaLayers,hasHoverStates,hasInactiveStates,pointHover,tileHover});
+  const result:ResolvedMapAppearance=Object.freeze({background:input.background===undefined?palette.background:color(input.background,'appearance.background'),surface:palette.surface,borderColor:border.color===undefined?palette.border:color(border.color,'appearance.border.color'),textColor:palette.text,mutedTextColor:palette.mutedText,accentColor:palette.accent,selectionColor:palette.selection,regionStroke:palette.regionStroke,tooltipBackground:palette.tooltipBackground,tooltipText:palette.tooltipText,contrastText:palette.contrastText,fontFamily:palette.fontFamily,borderWidth:border.width===undefined?0:number(border.width,0,16,'appearance.border.width'),borderRadius:border.radius===undefined?12:number(border.radius,0,128,'appearance.border.radius'),spacing:input.spacing===undefined?undefined:number(input.spacing,0,512,'appearance.spacing'),credits:Object.freeze({enabled:credit!==undefined&&credit.enabled!==false,text:credit?.text===undefined?undefined:text(credit.text,'appearance.credits.text'),href:credit?.href===undefined?undefined:link(credit.href,'appearance.credits.href'),fontSize:credit?.fontSize===undefined?10:number(credit.fontSize,8,24,'appearance.credits.fontSize')}),regions,regionStyles,regionClasses,regionClassNames,source,areaLayers,hasHoverStates,hasInactiveStates,pointHover,tileHover});
   const key=JSON.stringify(result),owner=(supplied.appearance&&typeof supplied.appearance==='object'?supplied.appearance:theme&&typeof theme==='object'?theme:options) as object,named=supplied.appearance===undefined&&(theme===undefined||typeof theme==='string'),prior=named?namedAppearances.get(base):cachedInputs.get(owner)?.value;if(prior&&JSON.stringify(prior)===key)return {status:'ok',value:prior};if(named)namedAppearances.set(base,result);else cachedInputs.set(owner,{key,value:result});return {status:'ok',value:result};
 }catch(error){return {status:'invalid',diagnostic:error instanceof AppearanceError?{code:error.code,message:error.message,path:error.path}:{code:'INVALID_MAP_APPEARANCE',message:'Unable to read map appearance.',path:'appearance'}};}}
 export function bindMapAppearance(frame:MapFrame,appearance:ResolvedMapAppearance):void{frames.set(frame,appearance);for(const inset of frame.insets)frames.set(inset.frame,appearance);}
@@ -125,14 +158,34 @@ export function getFrameMapAppearance(frame:MapFrame,options:MapAppearanceInput=
 export function planMapAppearance(frame:MapFrame,options:MapAppearanceInput={}):MapResult<ResolvedMapAppearance>{const result=resolveMapAppearance(options);if(result.status==='ok')bindMapAppearance(frame,result.value);return result;}
 /** Geometry defaults distinguish filled areas, open lines, and source points. */
 export function resolveRegionStyle(feature:Pick<MapRegion,'id'|'color'>,appearance:ResolvedMapAppearance,state:MapRegionState='normal',geometry:MapRegionGeometry='area',fallback?:Readonly<{stroke?:string;strokeWidth?:number;dash?:readonly number[]}>,layerId?:string):ResolvedRegionStyle{
-  const common=appearance.regions,own=appearance.regionStyles[feature.id]??emptyStyle,scope=layerId===undefined?appearance.source:appearance.areaLayers[layerId],layer=scope?.regions,specific=scope?.regionStyles?.[feature.id],globalState=state==='normal'?undefined:common.states?.[state],ownState=state==='normal'?undefined:own.states?.[state],layerState=state==='normal'?undefined:layer?.states?.[state],specificState=state==='normal'?undefined:specific?.states?.[state],selected=state==='selected'?{stroke:appearance.selectionColor,strokeWidth:1.8}:undefined,style={...common,...own,...layer,...specific,...selected,...globalState,...ownState,...layerState,...specificState};
+  const common=appearance.regions,own=appearance.regionStyles[feature.id]??emptyStyle,scope=layerId===undefined?appearance.source:appearance.areaLayers[layerId];
+  const layer=scope?.regions,specific=scope?.regionStyles?.[feature.id];
+  const assignment=scope?.regionClassNames?.[feature.id]??appearance.regionClassNames[feature.id];
+  const names=typeof assignment==='string'?[assignment]:assignment;
+  const selected=state==='selected'?{stroke:appearance.selectionColor,strokeWidth:1.8}:undefined;
+  const rules=names?.map(name=>appearance.regionClasses[name]);
+  const classStyle:RegionStyle|undefined=rules?.length?Object.assign({},...rules):undefined;
+  const className=names?.length?names.map(name=>'nm-style-'+name).join(' '):undefined;
+  const style={...common,...classStyle,...own,...layer,...specific,...selected};
+  if(state!=='normal'){
+    const classStates=rules?.map(rule=>rule?.states?.[state])??[];
+    Object.assign(style,common.states?.[state],...classStates,own.states?.[state],layer?.states?.[state],specific?.states?.[state]);
+  }
   const shadowFilter=style.shadow&&typeof style.shadow==='object'?shadowFilters.get(style.shadow):undefined;
-  return Object.freeze({fill:style.fill??feature.color,stroke:style.stroke??fallback?.stroke??(geometry==='line'?feature.color:geometry==='point'?'none':appearance.regionStroke),strokeWidth:style.strokeWidth??fallback?.strokeWidth??(geometry==='line'?1.5:geometry==='point'?0:.65),opacity:style.opacity??1,dash:style.dash??fallback?.dash??emptyDash,state,...(shadowFilter?{shadowFilter}:{})});
+  return Object.freeze({fill:style.fill??feature.color,stroke:style.stroke??fallback?.stroke??(geometry==='line'?feature.color:geometry==='point'?'none':appearance.regionStroke),strokeWidth:style.strokeWidth??fallback?.strokeWidth??(geometry==='line'?1.5:geometry==='point'?0:.65),opacity:style.opacity??1,dash:style.dash??fallback?.dash??emptyDash,state,...(className?{className}:{}),...(shadowFilter?{shadowFilter}:{})});
 }
 export function applyRegionStyle(node:SVGElement,style:ResolvedRegionStyle,geometry:MapRegionGeometry,fill=style.fill,stroke=style.stroke):void{
   if(node.hasAttribute('data-region-fill'))stroke='none';if(node.hasAttribute('data-region-boundary'))fill='none';
   const filter=style.shadowFilter&&!node.hasAttribute('data-region-boundary')?style.shadowFilter:undefined;
   if(filter)node.style.setProperty('filter',filter);else if(node.getAttribute('style'))node.style.removeProperty('filter');
+  const previousClass=node.getAttribute('data-region-style');
+  if((previousClass??undefined)!==style.className){
+    if(previousClass)node.classList.remove(...previousClass.split(' '));
+    if(style.className){
+      node.classList.add(...style.className.split(' '));
+      node.setAttribute('data-region-style',style.className);
+    }else node.removeAttribute('data-region-style');
+  }
   node.classList.add('nm-region','nm-region-'+geometry);node.setAttribute('data-region-geometry',geometry);node.setAttribute('data-region-state',style.state);node.setAttribute('fill',geometry==='line'?'none':fill);node.setAttribute('stroke',stroke);node.setAttribute('stroke-width',String(style.strokeWidth));node.setAttribute('opacity',String(style.opacity));if(style.dash.length)node.setAttribute('stroke-dasharray',style.dash.join(' '));else node.removeAttribute('stroke-dasharray');if(style.state==='selected')node.setAttribute('data-selected','true');else node.removeAttribute('data-selected');
 }
 export function mapCreditItems(frame:MapFrame,appearance=getFrameMapAppearance(frame)):readonly Readonly<{text:string;href:string|undefined}>[]{
@@ -146,7 +199,7 @@ export function applyMapAppearance(root:HTMLElement,drawing:HTMLElement,tooltip:
   const credits=root.querySelector<HTMLElement>('.nm-raster-credits');if(credits){credits.style.color=appearance.mutedTextColor;credits.style.fontFamily=appearance.fontFamily;credits.style.fontSize=appearance.credits.fontSize+'px';}
 }
 
-export function regionStyleAttributes(style:ResolvedRegionStyle,geometry:MapRegionGeometry,fill=style.fill,stroke=style.stroke,splitBoundary=false):string{return 'class="nm-region nm-region-'+geometry+'" data-region-geometry="'+geometry+'" data-region-state="'+style.state+'" fill="'+(geometry==='line'?'none':fill)+'" stroke="'+stroke+'" stroke-width="'+style.strokeWidth+'" opacity="'+style.opacity+'"'+(style.dash.length?' stroke-dasharray="'+style.dash.join(' ')+'"':'')+(style.state==='selected'?' data-selected="true"':'')+(style.shadowFilter&&!splitBoundary?' style="filter:'+style.shadowFilter+'"':'');}
+export function regionStyleAttributes(style:ResolvedRegionStyle,geometry:MapRegionGeometry,fill=style.fill,stroke=style.stroke,splitBoundary=false,opacityVariable=''):string{return 'class="nm-region nm-region-'+geometry+(style.className?' '+style.className:'')+'"'+(style.className?' data-region-style="'+style.className+'"':'')+' data-region-geometry="'+geometry+'" data-region-state="'+style.state+'" fill="'+(geometry==='line'?'none':fill)+'" stroke="'+stroke+'" stroke-width="'+style.strokeWidth+'" opacity="'+style.opacity+'"'+(style.dash.length?' stroke-dasharray="'+style.dash.join(' ')+'"':'')+(style.state==='selected'?' data-selected="true"':'')+(style.shadowFilter&&!splitBoundary||opacityVariable?' style="'+(style.shadowFilter&&!splitBoundary?'filter:'+style.shadowFilter+(opacityVariable?';':''):'')+opacityVariable+'"':'');}
 
 /** Patch appearance resources without replacing geographic SVG nodes. */
 export function paintMapFrameAppearance(svg:SVGSVGElement,frame:MapFrame,appearance=getFrameMapAppearance(frame),foregroundBorder=false):void{

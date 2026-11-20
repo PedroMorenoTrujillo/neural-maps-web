@@ -69,7 +69,18 @@ The same resolved attributes drive initial SVG, live selected/hover/inactive upd
 
 The owner sets scoped `--nm-map-*` tokens and compatible local `--neu-*` surface/text tokens. Region nodes expose `.nm-region`, `.nm-region-area`, `.nm-region-line`, `.nm-region-point`, `data-region-geometry` and `data-region-state`.
 
-Themes and typed styles are serialized into SVG and the SVG used for image/PDF exports. These classes do not constitute a full styled mode: external stylesheet overrides are not collected into exports. Hover is transient; exports retain the accepted selection and configured styles. The high-contrast preset is a skin, not a completed WCAG/screen-reader audit. Current automated coverage uses Node DOM/Canvas mocks and Angular compilation; real-device visual acceptance remains separate.
+Set `appearance.regionClasses` to define reusable paint rules and `appearance.regionClassNames` to assign them to original feature IDs. Each name adds an `nm-style-` class to the SVG node. If an ID has several names, later rules take precedence. A source or area-layer assignment can replace the global class list for that ID. An empty list clears it in that scope.
+
+```ts
+appearance: {
+  regionClasses: {
+    coastal: {stroke: '#24618a', states: {selected: {strokeWidth: 3}}}
+  },
+  regionClassNames: {'original-id': 'coastal'}
+}
+```
+
+The class rules apply after general styles and before feature and layer overrides for each state. `itemAppearance.classes` provides reusable rules for classified point glyphs, including bubbles. Live SVG, Canvas and WebGL resolve the same typed point rules. The configured rules are materialized in exported SVG, images and PDF. Angular renders normal point paint and region classes in its initial SVG. External stylesheet overrides apply to the owning page and require an equivalent typed rule to carry into other renderers or exports. Exports retain accepted selection and configured styles.
 
 ## Optional export composition
 
@@ -82,3 +93,7 @@ Themes and typed styles are serialized into SVG and the SVG used for image/PDF e
 Removed/unknown local views skip their callbacks. A geometry layer can set `replaceAreaLayer` to hide that matching vector layer in that view only after a successful replacement export. Original Core data and picking remain available. Unregistering restores vector export automatically. Failed callbacks, export-budget failures and map/camera/selection changes during serialization reject the export rather than mixing snapshots.
 
 `setCamera(camera)` validates root-camera proposals even when the camera is controlled. An uncontrolled proposal is copied into an immutable Core frame; a controlled proposal is reported without applying it. Callback proposals remain mutable, and mutating them cannot change the accepted camera.
+
+### Keep a view during updates
+
+Set `preserveViewOnUpdate: true` when a source, projection or fit changes and you want the same original coordinate to remain at the center. The controller clamps the zoom to the new limits and recalculates the pan against the new geometry. An inset keeps its independent camera when its ID and source selector match. Explicit main or inset cameras take precedence. A different coordinate space or a center outside the new projection fits the new view. Surviving uncontrolled selections retain their original IDs within the same coordinate space.
