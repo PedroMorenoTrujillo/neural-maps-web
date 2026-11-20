@@ -15,14 +15,14 @@ const entries={
  map:['createMap'],
  data:['parseCsv','readMapCsv','normalizeMapRows','readMapTable','transformMapTable','readHtmlTable','readMapHtmlTable','loadMapData','updateMapLayers','createDataLoader','createPublicSheetSource','createPublicSheetLoader','createMapCatalogLoader','buildMapDataTable','renderMapDataHtml','renderMapSpreadsheetXml','renderMapDataJson','exportMapData'],
  sonification:['prepareSonificationTimeline','exportSonificationMidi','exportSonificationWav','createSonification','createSonificationSpeech'],
- motion:['createMapMotion','createMapClusterMotion'],
+ motion:['createMapMotion','createMapClusterMotion','createMapDataMotion'],
  responsive:['createMapResponsive'],
  composition:['prepareMapAnchor','resolveMapAnchor','createMapComposition','createNeuralChartsComposition'],
  heatmap:['prepareGeoHeatmapLayer','preparePlanarHeatmapLayer','prepareHeatmapGrid','prepareHeatmapLayerGrid','exportHeatmapGridBuffers','createHeatmapSampler','sampleHeatmapGrid','createHeatmapColorSampler','renderHeatmapImage','sampleHeatmapPixel','encodeHeatmapImage','serializeHeatmapImage','createHeatmapOverlay'],
  accessibility:['createMapAccessibility'],
  ssr:['planWebMap','renderMapSvg','pointSymbolPath','getMapLabels','getColorLegends','colorLegendViewport','renderColorLegendsSvg','getMapAnnotations','getBubbleLegends','bubbleLegendViewport','renderBubbleLegendsSvg','getPatternDefinitions','getFrameMapPatterns','getFramePatternFill','getFrameMapAppearance','resolveRegionStyle','mapCreditItems','isPointImageResources','getPointImageDefinitions','getPointImageGlyph'],
 };
-const optionalOwners=['sonification.js','sonification-speech.js','motion.js','cluster-motion.js','responsive.js','composition.js','charts-composition.js','data.js','public-sheet.js','data-export.js','heatmap-overlay.js','heatmap-interpolation.js','accessibility.js'];
+const optionalOwners=['sonification.js','sonification-speech.js','motion.js','cluster-motion.js','data-motion.js','responsive.js','composition.js','charts-composition.js','data.js','public-sheet.js','data-export.js','heatmap-overlay.js','heatmap-interpolation.js','accessibility.js'];
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const run=(command,args,cwd,env={})=>{const result=spawnSync(command,args,{cwd,encoding:'utf8',env:{...process.env,...env},maxBuffer:8_000_000});assert.equal(result.status,0,result.stdout+'\n'+result.stderr);if(command===process.execPath)assert(result.stdout.trim(),'Empty consumer output: '+command+' '+args.join(' ')+'\n'+result.stderr);return result.stdout;};
 async function extract(archive,destination){
@@ -79,7 +79,7 @@ assert.equal(reads,0);assert.equal(fetchCalls,0);console.log(JSON.stringify({ent
 import type {MapController,MapItemReference,MapOptions} from '@neural-maps/web/map';
 import type {MapTableTransformOptions,MapTableTransform,DataLoaderOptions,MapLayerChange,MapDataBundleOptions,MapCatalogLoader} from '@neural-maps/web/data';
 import type {MapSonificationOptions,SonificationTimeline} from '@neural-maps/web/sonification';
-import type {MapMotionOptions,MapClusterMotionOptions} from '@neural-maps/web/motion';
+import type {MapMotionOptions,MapClusterMotionOptions,MapDataMotionOptions} from '@neural-maps/web/motion';
 import type {MapResponsiveOptions} from '@neural-maps/web/responsive';
 import type {MapCompositionOptions} from '@neural-maps/web/composition';
 import type {HeatmapImageOptions,HeatmapOverlayOptions,PreparedHeatmapGrid} from '@neural-maps/web/heatmap';
@@ -104,7 +104,7 @@ const tableOptions:MapTableTransformOptions={startRow:0,endColumn:2,transpose:tr
 const table:MapResult<MapTableTransform>=module1_transformMapTable({columns:['metric','a'],rows:[['value',0]]},tableOptions);
 const loader:DataLoaderOptions={load:async()=>[{featureId:'a',value:0}]};module1_createDataLoader(map,loader);
 const audio:MapSonificationOptions={volume:0.2};module2_createSonification(map,audio);
-const motion:MapMotionOptions={duration:200,reducedMotion:'respect'};const clusters:MapClusterMotionOptions={duration:200};module3_createMapMotion(map,motion);module3_createMapClusterMotion(map,clusters);
+const motion:MapMotionOptions={duration:200,reducedMotion:'respect'};const clusters:MapClusterMotionOptions={duration:200};const updates:MapDataMotionOptions={layers:['readings'],duration:200};module3_createMapMotion(map,motion);module3_createMapClusterMotion(map,clusters);module3_createMapDataMotion(map,updates);
 const responsive:MapResponsiveOptions={rules:[]};module4_createMapResponsive(map,responsive);
 const composition:MapCompositionOptions={mount:()=>({update(){},destroy(){}})};module5_createMapComposition(map,[],composition);
 const image:HeatmapImageOptions={method:'nearest'};module6_renderHeatmapImage(plannedFrame,grid,image);const overlay:HeatmapOverlayOptions={layerId:'measurements'};module6_createHeatmapOverlay(map,grid,overlay);

@@ -71,6 +71,8 @@ export {createMapSelection} from './selection.js';
 export type {MapSelectionRef,MapSelectionStyle,MapSelectionChange,MapSelectionOptions,MapSelectionEntry,MapSelectionState,MapSelection} from './selection.js';
 export {createMapMotion} from './motion.js';
 export type {MapMotionEasing,MapMotionScheduler,MapMotionMediaQuery,MapMotionReason,MapMotionState,MapMotionDiagnostic,MapMotionOptions,MapMotionSettings,MapCameraMotionSettings,MapMotion} from './motion.js';
+export {createMapDataMotion} from './data-motion.js';
+export type {MapDataMotion,MapDataMotionOptions,MapDataMotionState,MapDataMotionReason} from './data-motion.js';
 export {renderHeatmapImage,sampleHeatmapPixel,encodeHeatmapImage,serializeHeatmapImage} from './heatmap-interpolation.js';
 export type {HeatmapImageOptions,ProjectedHeatmapImage,EncodedHeatmapImage} from './heatmap-interpolation.js';
 export {prepareMapData,isPreparedMapData,prepareHeatmapGrid,prepareHeatmapLayerGrid,exportHeatmapGridBuffers,createHeatmapSampler,sampleHeatmapGrid,createHeatmapColorSampler} from '@neural-maps/core';
