@@ -79,6 +79,12 @@ Map SVG/PNG includes legends inside their map viewport. Long stacks can scroll i
 
 `onAnnotationSelect(item)` receives the original layer/item identity and resolved anchors. Annotation controls take priority over points underneath. Without a callback, annotations remain descriptive overlays. `exportAnnotationsJson()` preserves every source annotation, including disabled/unresolved records; `readAnnotationsJson(text, {maxCharacters?})` imports this bounded schema through the same validators. Parent annotations restore after drilldown; child levels configure their own layers. Angular fallback uses the same primitives and `annotationSelect` output.
 
+## Charts anchored to map entities
+
+Inject `createChart` from `@neural-charts/web` into `createNeuralChartsComposition` from `@neural-maps/web/composition`. Each item resolves its original entity, view, label and local dimensions. Use `sourceInteraction: {activate: true}` to route chart point activation through the map's normal interaction policy. The resolver receives `context.selected` for current region or area selection and can supply the corresponding Charts `selectedPoints`. An optional `sourceInteraction.activePoint` maps a hovered source to the native Charts highlight and tooltip.
+
+Compact miniatures export the plot and its data labels. Set native Charts `legend.visible: true` to fit the chart card and its interactive legend into the item and include the legend in vector exports. Share the Charts `onHiddenSeriesChange` and Maps `setLayerVisibility` callbacks through application-owned state where the series represent the same data. Use `composition.refresh()` when external presentation state changes. Map SVG, raster and PDF exports consume the current vector composition and its original anchors.
+
 ## Optional sonification
 
 Map lifecycle and integration events are documented in [docs/EVENTS.md](docs/EVENTS.md). `onEvent` observes the initial mount; `controller.subscribe(listener, {types})` attaches independently owned observers that survive source changes. Angular forwards them through `(mapEvent)`.

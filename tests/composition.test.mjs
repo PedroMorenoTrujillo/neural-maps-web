@@ -45,6 +45,40 @@ test('Neural Charts injection uses its real four-argument contract and skips cha
 test('changed Charts mount callbacks remount their owner instead of silently keeping stale capabilities',t=>{
  const s=setup(t),calls=[],destroyed=[];let callback=()=>1;const first=callback,owner=unwrap(createNeuralChartsComposition(s.map,(element,data,options,mount)=>{calls.push(mount);return {status:'ok',value:{update(){return {status:'ok',value:1};},destroy(){destroyed.push(mount);}}};},[{id:'mini',anchor:{type:'region',id:'land'},data:null}],{resolve:()=>({data:{type:'pie',data:[]},options:{},mount:{instanceId:'mini',onPointActivate:callback}})}));callback=()=>2;unwrap(s.map.updateOptions({data:[{featureId:'land',value:3}]}));assert.equal(calls.length,2);assert.equal(calls[0].onPointActivate,first);assert.equal(calls[1].onPointActivate,callback);assert.equal(destroyed.length,1);owner.destroy();assert.equal(destroyed.length,2);
 });
+test('the renderer can read controlled source selection and explicitly refresh shared presentation state',t=>{
+ const s=setup(t),applied=[],item={id:'mini',anchor:{type:'region',id:'land'},data:null};
+ let hidden=[];
+ const owner=unwrap(createNeuralChartsComposition(s.map,(_host,_data,options)=>{
+  applied.push(options);
+  return {status:'ok',value:{update(_data,options){applied.push(options);return {status:'ok',value:1};},destroy(){}}};
+ },[item],{resolve:context=>({data:context.data,options:{selectedPoints:context.selected?['category']:[],hiddenSeriesIds:hidden},mount:{instanceId:'shared'}})}));
+ assert.deepEqual(applied.at(-1).selectedPoints,[]);
+ s.map.select('land');
+ assert.deepEqual(applied.at(-1).selectedPoints,['category']);
+ unwrap(s.map.updateOptions({selectedId:'island'}));
+ assert.deepEqual(applied.at(-1).selectedPoints,[]);
+ hidden=['blue'];
+ unwrap(owner.refresh());
+ assert.deepEqual(applied.at(-1).hiddenSeriesIds,['blue']);
+ assert.equal(s.document.querySelector('[data-map-composition]').getAttribute('data-composition-selected'),'false');
+});
+test('activating a composed original uses its visible view and respects map interaction policy',t=>{
+ const selected=[],s=setup(t,{onPointSelect:point=>selected.push(point.id)});
+ const item={id:'mini',anchor:{type:'point',layerId:'cities',id:'city'},data:null};
+ const owner=unwrap(createMapComposition(s.map,[item],{mount:s.mount}));
+ const activate=s.mounts[0].context.activateSource;
+ assert.equal(unwrap(activate()).id,'city');
+ assert.deepEqual(selected,['city']);
+ unwrap(s.map.updateOptions({interaction:{layers:{cities:{selection:false}}}}));
+ assert.equal(activate().status,'invalid');
+ assert.deepEqual(selected,['city']);
+ unwrap(s.map.setLayerVisibility('cities',false));
+ assert.equal(activate().diagnostic.code,'COMPOSITION_SOURCE_UNAVAILABLE');
+ unwrap(owner.setItems([{...item,anchor:{type:'coordinate',coordinate:[0,0]}}]));
+ assert.equal(s.updates.at(-1).activateSource().diagnostic.code,'COMPOSITION_SOURCE_UNAVAILABLE');
+ owner.destroy();
+ assert.equal(activate().diagnostic.code,'COMPOSITION_SOURCE_UNAVAILABLE');
+});
 const vectorSvg='<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160" role="img" aria-labelledby="title description"><title id="title">Original &lt;text&gt;</title><desc id="description">Source measurements</desc><defs><linearGradient id="paint"><stop offset="0" stop-color="#aabbcc"/><stop offset="1" stop-color="#112233"/></linearGradient><clipPath id="clip"><rect width="160" height="160"/></clipPath></defs><path id="shape" d="M0,0 L160,0 L80,160 Z" fill="url(#paint)" clip-path="url(#clip)"/><use href="#shape"/></svg>';
 test('composed exports contain vector charts with unique IDs/local references and follow current anchor positions',t=>{
  const s=setup(t),owner=unwrap(createMapComposition(s.map,[{id:'one',anchor:{type:'point',layerId:'cities',id:'city'},data:null,width:70,height:50},{id:'two',anchor:{type:'pixel',x:70,y:70},data:null}],{mount:()=>({update(){},destroy(){},exportSvg:()=>vectorSvg})})),before=unwrap(owner.exportSvg());assert(before.includes('data-map-composition-export="one"'));assert(!before.includes('foreignObject'));const parsed=parseHTML(before).document,ids=[...parsed.querySelectorAll('[id]')].map(node=>node.id);assert.equal(ids.length,new Set(ids).size);assert(!before.includes('href="#shape"'));assert(!before.includes('url(#paint)'));assert(before.includes('Original &lt;text&gt;'));const first=parsed.querySelector('[data-map-composition-export="one"] svg'),oldX=Number(first.getAttribute('x'));

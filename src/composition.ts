@@ -1,9 +1,10 @@
 import {getMapViewTargets} from './view-registry.js';
 import {prepareMapAnchor,resolveMapAnchor,getMapView,getPreparedPoint,getPreparedPointAvailability,getPreparedRouteAvailability} from '@neural-maps/core';
 import type {MapAnchor,MapFrame,MapResult,ResolvedMapAnchor,Position,JsonValue} from '@neural-maps/core';
-import type {MapController,MapSnapshot} from './types.js';
+import type {MapController,MapItemContext,MapItemReference,MapSnapshot} from './types.js';
 import {escapeXml} from './xml.js';
 import {getFrameMapAppearance} from './appearance.js';
+import {mapInteractionRule} from './interaction.js';
 
 export interface MapCompositionItem<T=unknown> {
   readonly id:string;readonly anchor:MapAnchor;readonly data:T;
@@ -35,13 +36,20 @@ export interface MapCompositionSource {
 }
 export interface MapCompositionContext<T=unknown> {
   readonly item:PreparedMapCompositionItem<T>;readonly data:T;readonly source:MapCompositionSource|undefined;
+  /** Current region/area selection and, when enabled, pointer hover of the original anchor. */
+  readonly selected:boolean;readonly hovered:boolean;
+  /** Changes when the owner explicitly replaces or refreshes its inputs. */
+  readonly revision:number;
   /** Available dimensions in the owning view's local SVG/HTML units. */
   readonly width:number;readonly height:number;
   readonly frame:MapFrame;readonly anchor:ResolvedMapAnchor;readonly map:MapController;
+  /** Use normal map activation and interaction rules for the current original anchor. */
+  activateSource():MapResult<MapItemContext>;
 }
 export interface MapCompositionRenderer<T=unknown> {update(context:MapCompositionContext<T>):unknown;destroy():void;/** Self-contained vector SVG. Visible renderers without this capability make composed exports fail explicitly. */exportSvg?():string;}
 export interface MapCompositionOptions<T=unknown> {
   readonly mount:(element:HTMLElement,context:MapCompositionContext<T>)=>MapCompositionRenderer<T>;
+  readonly trackSourceHover?:boolean;
   readonly maxItems?:number;readonly onError?:(diagnostic:Extract<MapResult<never>,{status:'invalid'}>['diagnostic'])=>void;
 }
 export interface MapCompositionState {
@@ -144,19 +152,37 @@ function sourceFor(anchor:MapAnchor,frame:MapFrame,snapshot:MapSnapshot):MapComp
   }return;
 }
 
+function sourceReference(source:MapCompositionSource|undefined,anchor:ResolvedMapAnchor,frame:MapFrame):MapItemReference|undefined{
+  if(!source)return;
+  const {id,kind,layerId}=source,viewId=anchor.viewId;
+  if(kind==='region')return {id,kind,viewId};
+  if(layerId===undefined)return;
+  if(kind==='point'){
+    const layer=getMapView(frame,viewId)?.pointLayers.find(layer=>layer.id===layerId);
+    return {id,kind:layer?.type==='bubble'?'bubble':'point',layerId,viewId};
+  }
+  return {id,kind,layerId,viewId};
+}
+
+type CompositionReference=Readonly<{id:string;kind:MapItemContext['kind'];layerId?:string;viewId?:string}>;
+function sameReference(a:CompositionReference|undefined,b:CompositionReference|undefined):boolean{
+  return a===b||!!a&&!!b&&a.id===b.id&&a.kind===b.kind&&a.viewId===b.viewId&&a.layerId===b.layerId;
+}
+
 /** Mounts optional DOM owners at real Core anchors. Charts never become geographic features. */
 export function createMapComposition<T>(map:MapController,items:readonly MapCompositionItem<T>[],options:MapCompositionOptions<T>):MapResult<MapComposition<T>>{
   if(map.isDestroyed())return fail('MAP_DESTROYED','Map was destroyed.');
-  if(!options||typeof options.mount!=='function'||options.onError!==undefined&&typeof options.onError!=='function')return fail('INVALID_COMPOSITION_OPTIONS','Expected a composition mount callback.');
+  if(!options||typeof options.mount!=='function'||options.onError!==undefined&&typeof options.onError!=='function'||options.trackSourceHover!==undefined&&typeof options.trackSourceHover!=='boolean')return fail('INVALID_COMPOSITION_OPTIONS','Expected a composition mount callback and optional boolean source-hover tracking.');
   const max=options.maxItems??128;if(!Number.isInteger(max)||max<1||max>1000)return fail('INVALID_COMPOSITION_BUDGET','Composition budget must be an integer from 1 to 1000.');
   const initial=prepared(items,max);if(initial.status==='invalid')return initial;
   const document=map.getElement().ownerDocument,ownerId='nm-composition-'+(++ownerSequence),groups=new Map<string,{root:SVGGElement;connectors:SVGGElement}>();
-  interface Entry {node:SVGForeignObjectElement;connector?:SVGLineElement;host:HTMLDivElement;renderer:MapCompositionRenderer<T>|undefined;remove:()=>void;}
+  interface Entry {node:SVGForeignObjectElement;connector?:SVGLineElement;host:HTMLDivElement;renderer:MapCompositionRenderer<T>|undefined;reference?:MapItemReference;remove:()=>void;}
   const entries=new Map<string,Entry>();let models=initial.value,modelRevision=0,destroyed=false,painting=false,exporting=false,again=false,removeEvent=()=>{},removeDestroy=()=>{},removeExport=()=>{};
+  let hovered:MapItemReference|undefined,hoverFrame:MapFrame|undefined;
   let state:MapCompositionState=Object.freeze({destroyed:false,originalCount:models.length,visibleCount:0,items:Object.freeze([])});
   const report=(code:string,error:unknown)=>{const result=fail(code,error instanceof Error?error.message:String(error));if(result.status==='invalid')try{options.onError?.(result.diagnostic);}catch{/* An observer cannot abort another owner's cleanup. */}return result;};
   const dispose=(entry:Entry)=>{entry.remove();try{entry.renderer?.destroy();}catch(error){report('COMPOSITION_DESTROY_FAILED',error);}entry.renderer=undefined;entry.connector?.remove();entry.node.remove();};
-  function hide(entry:Entry|undefined){entry?.node.setAttribute('display','none');entry?.connector?.remove();}
+  function hide(entry:Entry|undefined){if(entry){entry.reference=undefined;entry.node.setAttribute('display','none');entry.connector?.remove();}}
   function target(viewId:string,screen:boolean):SVGGElement|undefined{
     const svg=getMapViewTargets(map.getElement(),viewId)?.foreground;return svg?.querySelector<SVGGElement>(screen?'[data-map-screen-annotations]':'[data-map-overlay-geometry]')??undefined;
   }
@@ -167,6 +193,8 @@ export function createMapComposition<T>(map:MapController,items:readonly MapComp
       do{
         again=false;if(++rounds>8){report('COMPOSITION_REENTRANCY','Composition exceeded its synchronous refresh budget.');break;}
         const frame=map.getFrame(),snapshot=map.captureState(),retained=new Set<string>(),states:MapCompositionState['items'][number][]=[],usedGroups=new Set<string>();
+        if(hoverFrame!==frame||hovered&&!mapInteractionRule(snapshot.options.interaction,hovered).hover)hovered=undefined;
+        const revision=modelRevision;
         for(const item of models){
           retained.add(item.id);let entry=entries.get(item.id);const anchor=resolveMapAnchor(frame,item.anchor);
           if(anchor.status==='invalid'||!anchor.value){hide(entry);states.push(Object.freeze({id:item.id,status:'unresolved',viewId:undefined}));continue;}
@@ -210,7 +238,17 @@ export function createMapComposition<T>(map:MapController,items:readonly MapComp
             }
             group.connectors.append(line);
           }else entry.connector?.remove();
-          const context:MapCompositionContext<T>=Object.freeze({item,data:item.data,source:sourceFor(item.anchor,frame,snapshot),width,height,frame,anchor:resolved,map});
+          const source=sourceFor(item.anchor,frame,snapshot),reference=sourceReference(source,resolved,frame);
+          const selected=source?.kind==='region'?snapshot.selectedId===source.id:source?.kind==='area'&&snapshot.selectedArea?.layerId===source.layerId&&snapshot.selectedArea?.featureId===source.id;
+          const sourceHovered=reference!==undefined&&sameReference(reference,hovered);
+          entry.reference=reference;
+          entry.node.setAttribute('data-composition-selected',String(selected));
+          entry.node.setAttribute('data-composition-hovered',String(sourceHovered));
+          const context:MapCompositionContext<T>=Object.freeze({item,data:item.data,source,selected,hovered:sourceHovered,revision,width,height,frame,anchor:resolved,map,
+            activateSource:()=>destroyed||!reference||entries.get(item.id)!==entry||!sameReference(reference,entry.reference)
+              ?fail('COMPOSITION_SOURCE_UNAVAILABLE','Composition has no current visible source to activate.')
+              :map.activateItem(reference),
+          });
           try{
             if(!entry.renderer){const mounted=options.mount(entry.host,context);if(!mounted||typeof mounted.update!=='function'||typeof mounted.destroy!=='function')throw Error('Composition mount must return update and destroy methods.');entry.renderer=mounted;if(destroyed){dispose(entry);break;}}
             else{const result=entry.renderer.update(context);if(result&&typeof result==='object'&&'status' in result&&result.status==='invalid')throw Error('Composition renderer rejected its update.');}
@@ -257,19 +295,30 @@ export function createMapComposition<T>(map:MapController,items:readonly MapComp
             .map(([key,value])=>` ${key}="${escapeXml(String(value))}"`).join('');
           connectors.push(clipView(`<line data-map-composition-connector="${escapeXml(item.id)}"${attrs}/>`,index));
         }
-        result.push(`<g data-map-composition-export="${escapeXml(item.id)}" data-composition-view="${escapeXml(anchor.viewId)}">${clipView(safe.value,index)}</g>`);
+        result.push(`<g data-map-composition-export="${escapeXml(item.id)}" data-composition-view="${escapeXml(anchor.viewId)}" data-composition-selected="${entry.node.getAttribute('data-composition-selected')}" data-composition-hovered="${entry.node.getAttribute('data-composition-hovered')}" aria-label="${escapeXml(item.label)}">${clipView(safe.value,index)}</g>`);
       }
       if(result.length)frame.insets.forEach((inset,i)=>{if(!inset.borderWidth)return;let border=`<g clip-path="url(#${namespace}-field-${i})"><path data-composition-inset-border="${escapeXml(inset.id)}" d="${fieldPath(inset)}" fill="none" stroke="${escapeXml(inset.borderColor)}" stroke-width="${inset.borderWidth}" vector-effect="non-scaling-stroke"/></g>`;for(let j=i+1;j<frame.insets.length;j++)border=`<g clip-path="url(#${namespace}-exclude-${j})">${border}</g>`;result.push(border);});
       return {status:'ok',value:result.length?`<defs>${defs.join('')}</defs><g data-map-composition-owner="${ownerId}" clip-path="url(#${rootClip})">${connectors.join('')}${result.join('')}</g>`:''};
     }catch(error){return fail('COMPOSITION_EXPORT_FAILED',error instanceof Error?error.message:'Composition vector export failed.');}finally{exporting=false;}
   }
   const owner:MapComposition<T>={
-    getState:()=>state,refresh:paint,
+    getState:()=>state,refresh(){modelRevision++;return paint();},
     exportSvg(){if(destroyed)return fail('COMPOSITION_DESTROYED','Composition owner was destroyed.');try{return {status:'ok',value:map.exportSvg()};}catch(error){return fail('COMPOSITION_EXPORT_FAILED',error instanceof Error?error.message:'Composed map export failed.');}},
     setItems(next){if(destroyed)return fail('COMPOSITION_DESTROYED','Composition owner was destroyed.');const parsed=prepared(next,max);if(parsed.status==='invalid')return parsed;models=parsed.value;modelRevision++;return paint();},
     destroy(){if(destroyed)return;destroyed=true;removeEvent();removeDestroy();removeExport();for(const entry of entries.values())dispose(entry);entries.clear();for(const group of groups.values())group.root.remove();groups.clear();for(const svg of map.getElement().querySelectorAll<SVGSVGElement>('svg[data-map-annotation-overlay],svg[aria-label^="Anotaciones"]'))if(!svg.querySelector('[data-map-composition-owner],[data-annotation]'))svg.setAttribute('aria-hidden','true');state=Object.freeze({...state,destroyed:true,visibleCount:0,items:Object.freeze([])});}
   };
-  removeEvent=map.subscribe(event=>{if(event.type==='destroy')owner.destroy();else paint();},{types:['render','destroy']});removeDestroy=map.onDestroy(()=>owner.destroy());try{removeExport=map.registerExportLayer(ownerId,serialize);}catch(error){owner.destroy();return fail('COMPOSITION_EXPORT_REGISTRATION_FAILED',error instanceof Error?error.message:'Export registration failed.');}paint();return {status:'ok',value:owner};
+  removeEvent=map.subscribe(event=>{
+    if(event.type==='destroy'){owner.destroy();return;}
+    if(event.type!=='pointer'){paint();return;}
+    if(event.action==='activate'||event.frame!==map.getFrame())return;
+    let item=event.action==='move'?event.item:undefined;
+    if(item&&!mapInteractionRule(map.captureState().options.interaction,item).hover)item=undefined;
+    if(sameReference(hovered,item))return;
+    let next:MapItemReference|undefined;
+    if(item)for(const entry of entries.values())if(sameReference(entry.reference,item)){next=entry.reference;break;}
+    if(sameReference(hovered,next))return;
+    hovered=next;hoverFrame=event.frame;paint();
+  },{types:options.trackSourceHover?['render','destroy','pointer']:['render','destroy']});removeDestroy=map.onDestroy(()=>owner.destroy());try{removeExport=map.registerExportLayer(ownerId,serialize);}catch(error){owner.destroy();return fail('COMPOSITION_EXPORT_REGISTRATION_FAILED',error instanceof Error?error.message:'Export registration failed.');}paint();return {status:'ok',value:owner};
 }
 
 /** A deliberately limited, self-contained SVG vocabulary; no HTML, scripts, stylesheets, animations or network resources. */

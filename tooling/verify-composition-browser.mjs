@@ -30,6 +30,7 @@ const notes=ok(sdk.prepareAnnotationLayer([
 window.selected=[];
 window.annotations=[];
 window.activation=[];
+window.chartOwners=new Map();
 window.map=ok(sdk.createMap(document.querySelector('#host'),data,{
   projection:'equirectangular',height:460,pointLayers:[points],showLegend:true,showControls:false,
   data:[{featureId:'west',value:0}],annotationLayers:[notes],
@@ -42,24 +43,45 @@ const items=[
   {id:'pie',anchor:{type:'region',id:'west'},width:86,height:76,offset:{x:70,y:-60},connector:{stroke:'#e111bd',strokeWidth:3},data:{type:'pie',data:slices}},
   {id:'donut',anchor:{type:'point',layerId:'stations',id:'b'},width:74,height:70,offset:{x:-58,y:-15},connector:{stroke:'#e111bd',strokeWidth:3},data:{type:'donut',data:slices}},
   {id:'line',anchor:{type:'pixel',x:130,y:355},width:112,height:75,offset:{x:65,y:5},connector:{stroke:'#e111bd',strokeWidth:3},data:{type:'line',axes:{x:{type:'linear'},y:{type:'linear'}},series:[{id:'monthly',name:'Monthly',data:[{id:'jan',x:0,y:3},{id:'feb',x:1,y:7},{id:'mar',x:2,y:4}]}]}},
+ {id:'legend',anchor:{type:'pixel',x:570,y:109},width:254,height:185,label:'Shared observations <A/B>',data:{type:'pie',data:slices}},
 ];
 const mounts=new Map();
+let hidden=[];
+const createChart=(element,data,options,mount)=>{
+ const result=sdk.createChart(element,data,options,mount);
+ if(result.status==='ok')chartOwners.set(mount.instanceId,result.value);
+ return result;
+};
+const blue={seriesId:'blue',pointId:'blue'};
 window.contexts={};
 window.compositionErrors=[];
-window.composition=ok(sdk.createNeuralChartsComposition(map,sdk.createChart,items,{
+window.composition=ok(sdk.createNeuralChartsComposition(map,createChart,items,{
  onError:error=>compositionErrors.push(error),
+ sourceInteraction:{activate:true,activePoint:context=>context.item.id==='pie'?blue:undefined},
  resolve:context=>{
    const {item,source}=context;
    contexts[item.id]=source&&{id:source.id,value:source.value,availability:source.availability};
    let mount=mounts.get(item.id);
    if(!mount){
-     mount={instanceId:'fixture-'+item.id,onPointActivate:point=>{
-       activation.push([item.id,point.id]);
-       if(item.id==='pie')map.select('west');
-     }};
+     mount={instanceId:'fixture-'+item.id,onPointActivate:point=>activation.push([item.id,point.id])};
+     if(item.id==='legend')mount.onHiddenSeriesChange=ids=>{
+       hidden=ids;
+       ok(map.setLayerVisibility('stations',!hidden.includes('blue')));
+       ok(composition.refresh());
+     };
      mounts.set(item.id,mount);
    }
-   return {data:item.data,options:{title:item.id,animation:{enabled:false},tooltip:{enabled:false},legend:{visible:false}},mount};
+   const shared=item.data.type!=='line',full=item.id==='legend';
+   const stationVisible=context.frame.layers.find(layer=>layer.id==='stations')?.visible;
+   const hiddenSeriesIds=shared?[...new Set([...hidden,...(stationVisible?[]:['blue'])])]:undefined;
+   return {data:item.data,options:{
+     title:full?'Shared observations':item.id,animation:{enabled:false},
+     tooltip:{enabled:item.id==='pie'},legend:{visible:false},
+     ...(full?{responsive:[{minWidth:80,options:{legend:{visible:true}}}]}:{}),
+     ...(shared?{hiddenSeriesIds}:{}),
+     ...(item.id==='pie'?{selectedPoints:context.selected?[blue]:[]}:{}),
+     ...(item.id==='line'?{appearance:{dataLabels:true,dataLabelLayout:'all'}}:{}),
+   },mount};
  },
 }));
 window.svg=()=>ok(composition.exportSvg());
@@ -86,7 +108,7 @@ const server=createServer((request,response)=>{
    response.end(sdk);
  }else response.writeHead(404).end();
 });
-const report={browser:'',actualCharts:[],sourceAware:false,annotation:false,svg:false,png:false,errors:[],external:[]};
+const report={browser:'',actualCharts:[],sourceAware:false,annotation:false,selection:false,hover:false,legend:false,labels:false,svg:false,png:false,errors:[],external:[]};
 let browser;
 try{
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
@@ -125,10 +147,65 @@ try{
  assert.deepEqual(await page.evaluate(()=>selected),[]);
  report.annotation=true;
 
+ const feature=page.locator('[data-feature="west"]').first();
+ await feature.hover();
+ assert.equal(await item('pie').getAttribute('data-composition-hovered'),'true');
+ const pieTooltip=item('pie').locator('[role=tooltip]');
+ assert.equal(await pieTooltip.isVisible(),true);
+ assert.match(await pieTooltip.textContent(),/Blue/);
+ const hoverSvg=await page.evaluate(()=>new DOMParser().parseFromString(svg(),'image/svg+xml').querySelector('[data-map-composition-export="pie"]')?.outerHTML);
+ assert.match(hoverSvg,/data-composition-hovered="true"/);
+ assert.match(hoverSvg,/stroke-width="2.5"/);
+ await page.mouse.move(970,650);
+ assert.equal(await item('pie').getAttribute('data-composition-hovered'),'false');
+ assert.equal(await pieTooltip.isVisible(),false);
+ await feature.hover();
+ await page.evaluate(()=>map.updateOptions({interaction:{regions:{hover:false}}}));
+ assert.equal(await item('pie').getAttribute('data-composition-hovered'),'false');
+ assert.equal(await pieTooltip.isVisible(),false);
+ await page.evaluate(()=>map.updateOptions({interaction:{regions:{hover:true}}}));
+ report.hover=true;
+
+ await feature.click();
+ assert.deepEqual(await page.evaluate(()=>chartOwners.get('fixture-pie').getSelection()),[{seriesId:'blue',pointId:'blue'}]);
+ assert.equal(await item('pie').getAttribute('data-composition-selected'),'true');
+ await page.evaluate(()=>map.select(null));
+ assert.deepEqual(await page.evaluate(()=>chartOwners.get('fixture-pie').getSelection()),[]);
+ assert.equal(await item('pie').getAttribute('data-composition-selected'),'false');
  await item('pie').locator('[data-observation]').first().click();
  assert(await page.evaluate(()=>activation.some(([item])=>item==='pie')));
- assert.deepEqual(await page.evaluate(()=>selected),['west']);
+ assert.deepEqual(await page.evaluate(()=>selected),['west',undefined,'west']);
  assert.equal(await page.locator('[data-feature="west"][data-selected="true"]').count()>0,true);
+ assert.equal(await item('pie').getAttribute('data-composition-selected'),'true');
+ report.selection=true;
+
+ const nativeLegend=item('legend').locator('[data-action=legend]');
+ assert.deepEqual(await nativeLegend.evaluateAll(items=>items.map(item=>item.title)),['Red','Blue']);
+ const fullCard=await item('legend').boundingBox();
+ const blueLegend=nativeLegend.filter({hasText:'Blue'});
+ const buttonBox=await blueLegend.boundingBox();
+ assert(buttonBox.y+buttonBox.height<=fullCard.y+fullCard.height);
+ await blueLegend.click();
+ assert.equal(await blueLegend.getAttribute('aria-pressed'),'false');
+ assert.equal(await page.locator('[data-layer-toggle="stations"]').isChecked(),false);
+ assert.deepEqual(await page.evaluate(()=>chartOwners.get('fixture-pie').getHiddenSeriesIds()),['blue']);
+ assert.equal(await item('donut').count(),0);
+ assert.equal(await page.evaluate(()=>composition.getState().items.find(item=>item.id==='donut').status),'unresolved');
+ const hiddenSvg=await page.evaluate(()=>{
+   const parsed=new DOMParser().parseFromString(svg(),'image/svg+xml');
+   const blue=parsed.querySelector('[data-export-legend="blue"]');
+   return {opacity:blue?.getAttribute('opacity'),label:blue?.querySelector('title')?.textContent,donut:!!parsed.querySelector('[data-map-composition-export="donut"]')};
+ });
+ assert.deepEqual(hiddenSvg,{opacity:'0.45',label:'Blue',donut:false});
+ await blueLegend.click();
+ assert.deepEqual(await page.evaluate(()=>chartOwners.get('fixture-pie').getHiddenSeriesIds()),[]);
+ const mapLegend=page.locator('[data-layer-toggle="stations"]');
+ await mapLegend.uncheck();
+ assert.equal(await blueLegend.getAttribute('aria-pressed'),'false');
+ await mapLegend.check();
+ assert.equal(await blueLegend.getAttribute('aria-pressed'),'true');
+ assert.equal(await connector('donut').count(),1);
+ report.legend=true;
 
  const beforeLine=Number(await connector('line').getAttribute('x1'));
  const beforePie=Number(await connector('pie').getAttribute('x1'));
@@ -148,14 +225,23 @@ try{
      foreignObject:parsed.querySelectorAll('foreignObject').length,
      note:parsed.querySelector('[data-annotation="label"]').textContent,
      selected:parsed.querySelectorAll('[data-feature="west"][data-selected="true"]').length,
+     chartSelected:parsed.querySelector('[data-map-composition-export="pie"]').getAttribute('data-composition-selected'),
+     miniLabel:parsed.querySelector('[data-map-composition-export="legend"]').getAttribute('aria-label'),
+     labels:[...parsed.querySelectorAll('[data-map-composition-export="line"] [data-label]')].map(item=>item.textContent),
    };
  });
- assert.equal(vector.charts,3);
+ assert.equal(vector.charts,4);
  assert.equal(vector.connectors,3);
  assert.match(vector.insetClip,/-field-0\)/);
  assert.equal(vector.foreignObject,0);
  assert(vector.note.includes('Literal <label> Ω'));
  assert(vector.selected>0);
+ assert.equal(vector.chartSelected,'true');
+ assert.equal(vector.miniLabel,'Shared observations <A/B>');
+ const liveLabels=await item('line').locator('[data-label]').allTextContents();
+ assert(liveLabels.length>0);
+ assert.deepEqual(vector.labels,liveLabels);
+ report.labels=true;
  report.svg=true;
  assert(await page.evaluate(()=>connectorPixels())>40);
  report.png=true;
