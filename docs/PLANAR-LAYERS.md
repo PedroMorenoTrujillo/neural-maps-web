@@ -38,4 +38,6 @@ Shared tooltip/query contexts identify planar `coordinateSpace` and expose `sour
 
 `createPointEditor` currently supports geographic editing only. A planar map returns `POINT_EDITOR_COORDINATE_SPACE_UNSUPPORTED` before installing listeners, subscriptions or owner state. An existing geographic editor cancels its drag/preview when an accepted source update changes to planar, then skips planar input; it never clamps metric coordinates to geographic limits. It can operate again after a valid return to geographic data. A rejected map update leaves the previous geographic frame and editor transaction intact. Editing X/Y directly remains future work.
 
+`preparePositionedPointLayer` accepts projected pairs with an explicit source projection and placements by original region ID. These glyphs participate in normal selection and export. `createPointEditor` edits direct geographic coordinates. Rebuild the positioned layer when its input XY pair or referenced geometry changes.
+
 Validation uses source pairs beyond WGS84 bounds, metric coordinates, original marker/flow values, CSV/row/column JSON and typed table checks, actual SDK DOM interaction and rollback. It does not claim a CRS conversion, physical browser/device acceptance or planar editor support.

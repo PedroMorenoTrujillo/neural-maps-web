@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {parseHTML} from 'linkedom';
-import {prepareMap,preparePointLayer,createMap,createPointEditor} from '../dist/index.js';import {lonLatToPixel} from '@neural-maps/core';
+import {prepareMap,preparePointLayer,preparePositionedPointLayer,createMap,createPointEditor} from '../dist/index.js';import {createProjection,getMapPoint,hitTestPoint,lonLatToPixel} from '@neural-maps/core';
 const unwrap=r=>{assert.equal(r.status,'ok',r.diagnostic?.message);return r.value;},source={title:'Original',url:'local:',license:'Test',version:'1',attribution:'Test'};
 const data=unwrap(prepareMap({type:'FeatureCollection',features:[{type:'Feature',id:'land',properties:{},geometry:{type:'Polygon',coordinates:[[[-10,-10],[10,-10],[10,10],[-10,10],[-10,-10]]]}}]},{source}));
 function setup(options={},mapOptions={}){const {document,window}=parseHTML('<html><body><div id="map"></div></body></html>'),layer=unwrap(preparePointLayer([{id:'original',coordinate:[0,0],symbol:'star'}],{id:'points',radius:10})),map=unwrap(createMap(document.getElementById('map'),data,{projection:'equirectangular',pointLayers:[layer],...mapOptions})),commits=[],previews=[],cancels=[],editor=unwrap(createPointEditor(map,{onCommit:p=>commits.push(p),onPreview:p=>previews.push(p),onCancel:r=>cancels.push(r),...options}));return {document,window,root:map.getElement(),layer,map,editor,commits,previews,cancels};}
@@ -35,4 +35,28 @@ test('editor teardown removes ownership and listeners even when a cancellation c
 
 test('legend controls and buttons retain pointer ownership above editable point coordinates',()=>{
  const s=setup({}, {showLegend:true}),point=s.map.getFrame().pointLayers[0].points[0],toggle=s.root.querySelector('[data-layer-toggle]');pointer(s.window,toggle,'pointerdown',point);assert(!s.editor.isDragging());const button=s.root.querySelector('button');pointer(s.window,button,'pointerdown',point);assert(!s.editor.isDragging());s.map.destroy();
+});
+
+test('projected and region positioned glyphs remain selectable while geographic drag editing applies only to direct coordinates',()=>{
+ const projection=createProjection('equirectangular'),layer=unwrap(preparePositionedPointLayer([
+   {id:'projected',placement:{type:'projected',coordinate:projection.forward([-5,2]),projection}},
+   {id:'anchored',placement:{type:'region',id:'land',offset:{x:28,y:-18}}},
+   {id:'direct',coordinate:[-6,-4]}
+ ],{id:'placed',radius:6},data));
+ const s=setup({}, {pointLayers:[layer]});
+ for(const id of ['projected','anchored']){
+   const point=getMapPoint(s.map.getFrame(),'placed',id);
+   assert.equal(hitTestPoint(s.map.getFrame(),point.x,point.y)?.id,id);
+   pointer(s.window,s.root,'pointerdown',point);
+   assert(!s.editor.isDragging());
+   assert.equal(s.root.querySelector('[data-point-edit-preview]'),null);
+ }
+ assert.equal(s.commits.length,0);
+ const direct=getMapPoint(s.map.getFrame(),'placed','direct'),destination=lonLatToPixel(s.map.getFrame(),[-7,-3]);
+ pointer(s.window,s.root,'pointerdown',direct);
+ assert(s.editor.isDragging());
+ pointer(s.window,s.window,'pointermove',destination);
+ pointer(s.window,s.window,'pointerup',destination);
+ assert.equal(s.commits[0]?.point.id,'direct');
+ s.map.destroy();
 });
