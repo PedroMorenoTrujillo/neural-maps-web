@@ -91,6 +91,28 @@ Map lifecycle and integration events are documented in [docs/EVENTS.md](docs/EVE
 
 `createSonification(controller, options)` plans an immutable Core score without creating audio or timers. Its source is the map's original regions by default, or `{type: 'points' | 'areas' | 'tiles' | 'routes', layerId}`. Point sources retain every original behind clusters; area sources use actual source identities and exclude unmatched measurements. Zero remains a measurement, while nulls can be skipped or timed as rests. Core timeline options make sampling and note/duration budgets explicit.
 
+`mapping(observation)` can use a secondary measurement, source position or feature property to set pitch, stereo, order, duration, gain, instrument or speech text. Mapping receives the original immutable map feature or layer datum and distinguishes `value`, `null` and `absent` availability. Point positions use their source coordinate space, tiles use grid positions and route positions identify the first vertex. A feature exposes its full original geometry, including inset components. A feature's `position` is defined for Point geometry. The callback runs at construction and when `play()` prepares a new score. Camera movements, selection and event navigation use the prepared score.
+
+```ts
+import {createSonification} from '@neural-maps/web/sonification'
+
+const sound = createSonification(map, {
+  source: {type: 'points', layerId: 'cities'},
+  timeline: {order: 'ascending', instrument: {harmonics: [0.65, 0.22, 0.1], attackMs: 8, releaseMs: 20, midiProgram: 8}},
+  mapping(point) {
+    if (point.type !== 'points' || point.coordinateSpace !== 'geographic') return
+    const longitude = point.position[0]
+    return {
+      pitchValue: point.original.colorValue ?? point.value,
+      orderValue: longitude,
+      pan: longitude / 180,
+      durationMs: point.value === null ? 100 : 180,
+      speech: `${point.name}. Original longitude ${longitude.toFixed(2)} degrees.`
+    }
+  }
+})
+```
+
 Only `play()` or `resume()` starts Web Audio. The owner provides `pause()`, `stop()`, `destroy()`, `getState()` and `getTimeline()`, with `onNote`, `onState` and diagnostic callbacks. Notes use oscillator/gain fades and a stereo panner when available; volume defaults to 0.2 and pan to the center. Supported waveforms are sine, square, sawtooth and triangle. A caller-supplied `AudioContext` is never closed or suspended by this module. Own contexts close on destruction, including map destruction.
 
 Playback watches original source identity/measurements, preserves camera/style changes, and cancels stale asynchronous starts. A blocked audio resume has a ten-second bound. A delayed scheduling loop pauses at the next unplayed measurement rather than compressing missed notes into a burst. Browser timer delays can delay callbacks; physical-device latency and assistive-technology acceptance remain pending. Current coverage uses mocked AudioContext and clocks; this is a basic numerical-tone adapter, without speech, instrument libraries or synchronized multi-track composition.
@@ -153,7 +175,7 @@ Sonification owners support `seek(ms)`, `playPoint(originalId)`, `playEvent(inde
 
 Optional `earcons` contain at most sixteen rules `{id, when(event), frequency, volume?, waveform?, durationMs?, pan?}`. Predicates run at actual note announcement, including timed rests, after explicit playback. Cues use the same fades, panning and teardown as notes. At most sixteen cue voices may sound concurrently; exceeding that budget stops playback with a diagnostic. Cues stop with the score or the selected event, so they cannot extend the original timeline. There are no audio effects at construction.
 
-`createSonificationSpeech({synthesis, ownership: 'exclusive', createUtterance, ...})` is a separate opt-in owner with explicit `speak(originalEvent)`, `stop()`, `destroy()` and `getState()`. It requires an injected speech provider and a factory returning a fresh utterance; construction neither creates utterances nor speaks. A formatter can supply bounded context, with language/rate/pitch/volume controls and a default fifteen-second duration budget. New requests replace only this owner's active speech, and stale callbacks cannot finish a replacement.
+`createSonificationSpeech({synthesis, ownership: 'exclusive', createUtterance, ...})` is a separate opt-in owner with explicit `speak(originalEvent)`, `stop()`, `destroy()` and `getState()`. It requires an injected speech provider and a factory returning a fresh utterance. A supplied formatter takes precedence over mapped `event.speech`, then the default reads the original name and measurement. The voice can come from the provider's `getVoices()` list. Language, rate, pitch and volume are configurable, with a default fifteen-second duration budget. New requests replace this owner's active speech, and stale callbacks cannot finish a replacement.
 
 Native `SpeechSynthesis` has no API to cancel an individual utterance. Consequently the application must reserve the supplied queue exclusively for this owner and must not enqueue unrelated speech on it while reserved. Shared ownership and a provider that is already speaking/pending are rejected. If the idle owner detects foreign queued speech, it returns a diagnostic without cancelling it. Cancellation is called only while this owner has an active utterance; destruction releases the reservation. This exclusive-queue contract cannot protect unrelated speech enqueued externally in violation of that reservation. The module does not attach automatic speech to map selection or playback; applications choose explicit user-triggered integration. Browser voices, user activation policies and physical-device acceptance still require browser validation.
 

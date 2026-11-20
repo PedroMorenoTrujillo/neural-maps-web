@@ -29,3 +29,20 @@ test('reentrant stop/destroy have priority over format/factory/state callbacks',
 test('utterance reuse is rejected and custom formatter output stays bounded',t=>{
  const s=setup(t),reused={text:''},speaker=unwrap(createSonificationSpeech({...s.options,createUtterance:()=>reused,format:event=>event.id+' / '+event.value}));unwrap(speaker.speak(event()));assert.equal(reused.text,'original-zero / 0');speaker.stop();assert.equal(speaker.speak(event()).diagnostic.code,'INVALID_SONIFICATION_SPEECH_UTTERANCE');speaker.destroy();const tooLong=unwrap(createSonificationSpeech({...s.options,format:()=> 'a'.repeat(4097)}));assert.equal(tooLong.speak(event()).diagnostic.code,'INVALID_SONIFICATION_SPEECH_TEXT');assert.equal(s.clock.tasks.size,0);tooLong.destroy();
 });
+
+test('mapped geographic context and selected provider voice reach only the explicit utterance',t=>{
+ const s=setup(t),voice={voiceURI:'voice-es',name:'Español',lang:'es-ES',default:false,localService:true};
+ const speaker=unwrap(createSonificationSpeech({...s.options,voice}));
+ const selected={...event('original-id',null),pitchValue:5,speech:'Puerto original al oeste, medición secundaria cinco.'};
+ assert.equal(s.created.length,0);
+ unwrap(speaker.speak(selected));
+ assert.equal(s.created[0].text,selected.speech);assert.equal(s.created[0].voice,voice);assert.equal(s.created[0].lang,'es-ES');
+ assert.equal(speaker.getState().activeSourceId,'original-id');
+ speaker.destroy();
+ assert.equal(s.synthesis.cancelCalls,1);
+ const custom=unwrap(createSonificationSpeech({...s.options,voice,lang:'es-MX',format:e=>'Elegido '+e.id}));
+ unwrap(custom.speak(selected));
+ assert.equal(s.created[1].text,'Elegido original-id');assert.equal(s.created[1].lang,'es-MX');
+ custom.destroy();
+ assert.equal(createSonificationSpeech({...s.options,voice:{}}).status,'invalid');
+});

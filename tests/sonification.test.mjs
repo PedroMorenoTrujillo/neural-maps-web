@@ -12,18 +12,19 @@ class Clock {
 class Param {calls=[];setValueAtTime(value,time){this.calls.push({kind:'set',value,time});}linearRampToValueAtTime(value,time){this.calls.push({kind:'ramp',value,time});}}
 class Node {connections=[];disconnected=false;connect(other){this.connections.push(other);return other;}disconnect(){this.connections=[];this.disconnected=true;}}
 class Audio {
- state='suspended';offset=0;origin=0;closeCalls=0;resumeCalls=0;oscillators=[];gains=[];panners=[];destination={};
+ state='suspended';offset=0;origin=0;closeCalls=0;resumeCalls=0;oscillators=[];gains=[];panners=[];waves=[];destination={};
  constructor(clock){this.clock=clock;}
  get currentTime(){return this.offset+(this.state==='running'?(this.clock.now-this.origin)/1000:0);}
  running(){if(this.state!=='running'&&this.state!=='closed'){this.origin=this.clock.now;this.state='running';}}
  async resume(){this.resumeCalls++;this.running();}
  async close(){this.offset=this.currentTime;this.state='closed';this.closeCalls++;}
- createOscillator(){const node=Object.assign(new Node(),{frequency:new Param(),type:'sine',onended:null,starts:[],stops:[],start(time){this.starts.push(time);},stop(time){this.stops.push(time);}});this.oscillators.push(node);return node;}
+ createOscillator(){const node=Object.assign(new Node(),{frequency:new Param(),type:'sine',onended:null,starts:[],stops:[],start(time){this.starts.push(time);},stop(time){this.stops.push(time);},setPeriodicWave(wave){this.wave=wave;this.type='custom';}});this.oscillators.push(node);return node;}
+ createPeriodicWave(real,imag,options){const wave={real:[...real],imag:[...imag],options};this.waves.push(wave);return wave;}
  createGain(){const node=Object.assign(new Node(),{gain:new Param()});this.gains.push(node);return node;}
  createStereoPanner(){const node=Object.assign(new Node(),{pan:new Param()});this.panners.push(node);return node;}
 }
-function setup(t,extra={}){
- const clock=new Clock();clock.install();const {document,window}=parseHTML('<html><body><div id="map"></div></body></html>'),map=unwrap(createMap(document.getElementById('map'),data,{projection:'equirectangular',data:measurements,...extra})),contexts=[],descriptor=Object.getOwnPropertyDescriptor(window,'AudioContext');
+function setup(t,extra={},sourceData=data){
+ const clock=new Clock();clock.install();const {document,window}=parseHTML('<html><body><div id="map"></div></body></html>'),map=unwrap(createMap(document.getElementById('map'),sourceData,{projection:'equirectangular',data:measurements,...extra})),contexts=[],descriptor=Object.getOwnPropertyDescriptor(window,'AudioContext');
  class Context extends Audio {constructor(){super(clock);contexts.push(this);}}
  Object.defineProperty(window,'AudioContext',{configurable:true,writable:true,value:Context});
  t.after(()=>{try{if(!map.isDestroyed())map.destroy();}finally{if(descriptor)Object.defineProperty(window,'AudioContext',descriptor);else delete window.AudioContext;clock.restore();}});
@@ -109,4 +110,86 @@ test('earcons only run at announced notes, share cleanup and reject invalid or e
  for(const earcons of [Array.from({length:17},(_,i)=>({...rule,id:String(i)})),[rule,rule],[{...rule,frequency:0}],[{...rule,durationMs:3000}],[{...rule,when:true}]])assert.equal(createSonification(s.map,{earcons}).status,'invalid');
  const errors=[],many=Array.from({length:16},(_,i)=>({...rule,id:String(i),when:()=>true,durationMs:2000})),limited=unwrap(createSonification(s.map,{earcons:many,onError:error=>errors.push(error)}));unwrap(await limited.play());s.clock.tick(190);assert.equal(limited.getState().status,'idle');assert.equal(errors.at(-1).code,'SONIFICATION_EARCON_LIMIT');assert.equal(s.clock.tasks.size,0);assert(s.contexts.at(-1).oscillators.every(node=>node.disconnected));limited.destroy();
  const failing=unwrap(createSonification(s.map,{earcons:[{...rule,when:()=>{throw Error('predicate failure');}}]}));unwrap(await failing.play());s.clock.tick(21);assert.equal(failing.getState().status,'idle');assert.equal(s.clock.tasks.size,0);failing.destroy();
+});
+
+test('source mappings use original properties and availability across inset and visibility changes',async t=>{
+ const sourceData=unwrap(prepareMap({type:'FeatureCollection',features:data.features.map(feature=>({type:'Feature',...feature,geometry:feature.id==='ten'?{type:'Point',coordinates:[80,0]}:null}))},{source}));
+ const s=setup(t,{insets:[{id:'overseas',featureIds:['ten'],viewport:{x:60,y:50,width:30,height:40}}]},sourceData);
+ assert.equal(s.map.getFrame().baseFeatures.find(row=>row.id==='ten').points.length,0);
+ assert.equal(s.map.getFrame().insets[0].frame.baseFeatures[0].points.length,1);
+ const observed=[],mapping=observation=>{
+  observed.push(observation);
+  assert(Object.isFrozen(observation));
+  assert.equal(observation.original,sourceData.features[observation.sourceIndex]);
+  return {
+   pitchValue:observation.availability==='null'?observation.original.properties.name.length:undefined,
+   orderValue:-observation.sourceIndex,
+   durationMs:observation.availability==='null'?65:120,
+   speech:'Contexto de '+observation.original.properties.name
+  };
+ };
+ const player=unwrap(createSonification(s.map,{mapping,timeline:{order:'ascending',missing:'rest'}}));
+ const timeline=player.getTimeline();
+ assert.deepEqual(observed.map(o=>[o.id,o.availability,o.value]),[['zero','value',0],['missing','null',null],['ten','value',10]]);
+ assert.deepEqual(observed[2].position,[80,0]);
+ assert.deepEqual(timeline.events.map(e=>[e.id,e.value,e.pitchValue,e.startMs,e.durationMs]),[['ten',10,undefined,0,120],['missing',null,16,150,65],['zero',0,undefined,245,120]]);
+ assert.equal(timeline.events[0].speech,'Contexto de Original ten');
+ assert.equal(s.contexts.length,0);
+ const selected=unwrap(await player.playPoint('ten'));
+ assert.equal(selected,timeline);
+ s.map.zoomBy(2);
+ unwrap(s.map.updateOptions({regionVisibility:{hiddenIds:['ten']}}));
+ s.clock.tick(35);assert.equal(player.getState().activeSourceId,'ten');assert.equal(observed.length,3);
+ unwrap(s.map.updateOptions({data:[{featureId:'zero',value:0},{featureId:'ten',value:10}]}));
+ assert.equal((await player.seek(0)).diagnostic.code,'SONIFICATION_SOURCE_CHANGED');
+ player.destroy();
+});
+
+test('clustered points preserve original coordinates, independent properties and synthesized instrument envelopes',async t=>{
+ const points=unwrap(preparePointLayer([
+  {id:'east',coordinate:[.3,0],value:2,colorValue:80},
+  {id:'west',coordinate:[.1,0],value:1,colorValue:10},
+  {id:'muted',coordinate:[.2,0],value:null,colorValue:20}
+ ],{id:'cities',cluster:{enabled:true}}));
+ const s=setup(t,{pointLayers:[points]});
+ assert.equal(s.map.getFrame().pointLayers[0].drawCount,1);
+ const notes=[],observed=[],player=unwrap(createSonification(s.map,{
+  source:{type:'points',layerId:'cities'},timeline:{order:'ascending',gapMs:10,instrument:{harmonics:[.75,.25],attackMs:10,releaseMs:20}},
+  volume:.4,onNote:event=>notes.push(event.id),
+  mapping:observation=>{
+   assert.equal(observation.type,'points');assert.equal(observation.position,observation.original.coordinate);
+   observed.push(observation);
+   return {pitchValue:observation.original.colorValue,orderValue:observation.position[0],pan:observation.position[0]*10-2,durationMs:observation.id==='west'?100:60,volume:observation.id==='muted'?0:.5};
+  }
+ }));
+ assert.deepEqual(observed.map(o=>o.coordinateSpace),['geographic','geographic','geographic']);
+ assert.deepEqual(player.getTimeline().events.map(e=>[e.id,e.value,e.pitchValue,e.pan,e.startMs]),[['west',1,10,-1,0],['muted',null,20,0,110],['east',2,80,1,180]]);
+ unwrap(await player.play());
+ const context=s.contexts[0];
+ assert.deepEqual(context.waves.map(w=>w.imag),[[0,.75,.25]]);
+ assert.equal(context.oscillators[0].type,'custom');
+ assert.deepEqual(context.gains[0].gain.calls.map(call=>[call.kind,call.value,Math.round(call.time*1000)]),[['set',0,20],['ramp',.2,30],['set',.2,100],['ramp',0,120]]);
+ s.clock.tick(300);
+ assert.deepEqual(notes,['west','muted','east']);assert.equal(context.waves.length,1);assert.equal(context.oscillators.length,2);
+ assert.deepEqual(context.panners.map(p=>p.pan.calls[0].value),[-1,1]);
+ player.destroy();
+});
+
+test('tiles, regions and routes expose source units and callback cancellation precedes audio',async t=>{
+ const areas=unwrap(prepareAreaLayer(data,{id:'areas',data:[{featureId:'zero',value:3}]}));
+ const tiles=unwrap(prepareTileLayer([{id:'grid',x:3,y:2,value:4}],{id:'tiles',source}));
+ const routes=unwrap(prepareRouteLayer([{id:'route',coordinates:[[45,23],[60,24]],value:5}],{id:'routes'}));
+ const s=setup(t,{areaLayers:[areas],tileLayers:[tiles],routeLayers:[routes]});
+ for(const [sourceType,expected] of [['areas',['zero',undefined,'geographic']],['tiles',['grid',[3,2],'grid']],['routes',['route',[45,23],'geographic']]]){
+  const observed=[];
+  const player=unwrap(createSonification(s.map,{source:{type:sourceType,layerId:sourceType},mapping:observation=>{observed.push(observation);}}));
+  assert.deepEqual([observed[0].id,observed[0].position,observed[0].coordinateSpace],expected);
+  assert.equal(observed[0].type,sourceType);assert(Object.isFrozen(observed[0].original));player.destroy();
+ }
+ assert.equal(createSonification(s.map,{mapping:()=>{throw Error('Mapper failed');}}).diagnostic.code,'SONIFICATION_MAPPING_ERROR');
+ assert.equal(createSonification(s.map,{mapping:()=>({volume:3})}).status,'invalid');
+ let ready=false;
+ const player=unwrap(createSonification(s.map,{mapping:()=>{if(ready)player.stop();}}));
+ ready=true;assert.equal((await player.play()).diagnostic.code,'SONIFICATION_CANCELLED');assert.equal(s.contexts.length,0);
+ player.destroy();
 });
