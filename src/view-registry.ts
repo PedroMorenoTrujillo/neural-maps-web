@@ -1,6 +1,7 @@
 import type {MapDrawTarget,MapFrame} from '@neural-maps/core';
 import type {PointImageResources} from './point-image-types.js';
-export interface MapPointOutput {readonly canvas:HTMLCanvasElement;readonly frame:MapFrame;readonly layerIds:readonly string[];readonly renderer:'canvas'|'webgl';readonly imageResources:PointImageResources|undefined;readonly imageRevision:number;readonly generation:number;}
+import type {MapItemPaintScene} from './item-appearance.js';
+export interface MapPointOutput {readonly canvas:HTMLCanvasElement;readonly frame:MapFrame;readonly layerIds:readonly string[];readonly renderer:'canvas'|'webgl';readonly imageResources:PointImageResources|undefined;readonly imageRevision:number;readonly generation:number;readonly itemPaintScene?:MapItemPaintScene;readonly pixelRatio?:number;}
 
 
 export interface MapViewTargets {

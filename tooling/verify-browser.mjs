@@ -30,6 +30,51 @@ try{
   console.log('Chromium corners:',renderer,custom?'custom order':'default order','passed');
  }
  const controls=page.locator('.nm-map-controls');
+ const styled=await context.newPage();styled.on('pageerror',e=>errors.push(e.message));await styled.goto(url);await styled.waitForFunction(()=>window.ready);
+ await styled.evaluate(()=>{
+  const state={hover:{fill:'#ff0000',radiusScale:1.4},selected:{fill:'#00cc00'},inactive:{opacity:.25}};
+  const points=ok(sdk.preparePointLayer([{id:'west',coordinate:[-2,0],value:0},{id:'east',coordinate:[2,0],value:7}],{id:'points',radius:10,color:'#0000ff',opacity:1,strokeWidth:0}));
+  const flows=ok(sdk.prepareFlowLayer([{id:'flow',from:[-4,3],to:[4,3],weight:2}],{id:'flows',body:{shape:'ribbon',stroke:'#123456',strokeWidth:1}}));
+  ok(map.updateOptions({pointLayers:[points],routeLayers:[flows],pointRenderer:'svg',selectedId:null,selectedArea:null,itemAppearance:{inactiveOpacity:.4,kinds:{point:{states:state},route:{states:{selected:{fill:'#aa00bb',stroke:'#331155',strokeWidth:3}}}}}}));
+  window.selection=ok(sdk.createMapSelection(map,{mode:'multiple'}));
+ });
+ await styled.locator('[data-point="west"]').focus();
+ await styled.waitForFunction(()=>getComputedStyle(document.querySelector('[data-point="west"] circle')).fill==='rgb(255, 0, 0)');
+ assert(await styled.locator('[data-point="west"] [data-map-item-scaled]').evaluate(node=>getComputedStyle(node).transform!=='none'));
+ await styled.evaluate(()=>ok(selection.setSelected([{kind:'point',layerId:'points',id:'west'},{kind:'route',layerId:'flows',id:'flow'}])));
+ const selectedAppearance=await styled.evaluate(()=>{
+  const svg=new DOMParser().parseFromString(map.exportSvg(),'image/svg+xml');
+  return [getComputedStyle(document.querySelector('[data-point="west"] circle')).fill,getComputedStyle(document.querySelector('[data-route="flow"] [data-flow-fill]')).fill,getComputedStyle(document.querySelector('[data-route="flow"] [data-flow-stroke]')).stroke,svg.querySelector('[data-point="west"]').getAttribute('data-map-item-state'),!!svg.querySelector('[data-map-item-state="hover"]')];
+ });
+ assert.deepEqual(selectedAppearance,['rgb(0, 204, 0)','rgb(170, 0, 187)','rgb(51, 17, 85)','selected',false]);
+ await styled.waitForFunction(()=>Number(getComputedStyle(document.querySelector('[data-point="east"]')).opacity)===.25);
+ for(const renderer of ['canvas','webgl']){
+  await styled.evaluate(renderer=>ok(map.updateOptions({pointRenderer:renderer})),renderer);
+  const drawn=await styled.evaluate(()=>{
+   const canvas=document.querySelector('canvas[data-point-surface]'),frame=map.getFrame(),layer=frame.pointLayers[0],ctx=canvas.getContext('2d');
+   return {renderer:document.querySelector('.nm-map-surface').dataset.pointRenderer,colors:layer.points.map(point=>[...ctx.getImageData(Math.floor(point.x*canvas.width/frame.width),Math.floor(point.y*canvas.height/frame.height),1,1).data])};
+  });
+  assert.equal(drawn.renderer,renderer);
+  assert.deepEqual(drawn.colors,[[0,204,0,255],[0,0,255,64]]);
+ }
+ await styled.evaluate(async()=>{
+  ok(map.updateOptions({pointRenderer:'canvas'}));
+  const frame=map.getFrame(),point=frame.pointLayers[0].points[1],surface=document.querySelector('.nm-map-surface'),bounds=surface.getBoundingClientRect();
+  window.styleCenter=point;
+  window.sampleExport=async()=>{
+   const blob=await map.exportPng(),image=await createImageBitmap(blob),canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);
+   const result=[...ctx.getImageData(Math.floor(point.x*canvas.width/frame.width),Math.floor(point.y*canvas.height/frame.height),1,1).data];image.close();return result;
+  };
+  window.stableEast=await sampleExport();
+  surface.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerType:'mouse',clientX:bounds.left+point.x*bounds.width/frame.width,clientY:bounds.top+point.y*bounds.height/frame.height}));
+ });
+ await styled.waitForFunction(()=>{
+  const canvas=document.querySelector('canvas[data-point-surface]'),frame=map.getFrame(),p=styleCenter,ctx=canvas.getContext('2d');
+  return ctx.getImageData(Math.floor(p.x*canvas.width/frame.width),Math.floor(p.y*canvas.height/frame.height),1,1).data[0]===255;
+ });
+ assert.deepEqual(await styled.evaluate(()=>sampleExport()),await styled.evaluate(()=>stableEast));
+ await styled.close();
+ results.push({itemAppearance:true,keyboardFocus:true,selectedFlowFillAndBorder:true,crossLayerInactive:true,styledCanvas:true,styledWebgl:true,stableSvg:true,stablePng:true});
  assert.equal(await controls.isHidden(),true);
  await page.evaluate(()=>{map.resetView();ok(map.updateOptions({showControls:true,pointRenderer:'svg',layerOrder:undefined,navigation:{position:'top-left',offsetX:19,offsetY:23,layout:'vertical',buttons:['reset','zoomIn'],zoomFactor:2.5,style:{background:'#102030'}}}));});
  const reset=controls.getByRole('button',{name:'Restablecer vista'}),plus=controls.getByRole('button',{name:'Acercar'});

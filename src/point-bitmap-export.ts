@@ -3,11 +3,15 @@ import {getMapViewTargets} from './view-registry.js';
 import type {MapPointOutput,MapViewTargets} from './view-registry.js';
 import {isPointImageResources} from './point-image-resources.js';
 import type {PointImageResources} from './point-image-types.js';
+import {paintPointCanvas,releasePointCanvas} from './canvas.js';
+import {getStableItemPaintScene} from './item-appearance.js';
 
 export interface PointBitmapExportSettings {
   readonly maxPixels?:number;readonly maxEncodedCharacters?:number;
   /** Invoked around each native encoder call. False or a changed owner aborts the entire snapshot. */
   readonly isCurrent?:()=>boolean;
+  /** Capture selected/inactive styling without transient pointer or keyboard hover. */
+  readonly stableItemStates?:boolean;
 }
 export interface PointBitmapFragment {
   readonly viewId:string;readonly target:Readonly<{kind:'point';layerId:string}>;
@@ -69,9 +73,9 @@ function png(uri:unknown,width:number,height:number,remaining:number):string {
 export function snapshotPointBitmaps(root:HTMLElement,frame:MapFrame,settings:PointBitmapExportSettings={}):MapResult<readonly PointBitmapFragment[]> {
   let leased=false;
   try{
-    const options=plain(settings);if(Object.keys(options).some(key=>!['maxPixels','maxEncodedCharacters','isCurrent'].includes(key)))fail('INVALID_POINT_BITMAP_OPTIONS','Unknown bitmap export setting.');
+    const options=plain(settings);if(Object.keys(options).some(key=>!['maxPixels','maxEncodedCharacters','isCurrent','stableItemStates'].includes(key)))fail('INVALID_POINT_BITMAP_OPTIONS','Unknown bitmap export setting.');
     const maxPixels=options.maxPixels??33_554_432,maxCharacters=options.maxEncodedCharacters??32_000_000,current=options.isCurrent;
-    if(!positiveInteger(maxPixels)||maxPixels>134_217_728||!positiveInteger(maxCharacters)||maxCharacters>128_000_000||current!==undefined&&typeof current!=='function')fail('INVALID_POINT_BITMAP_OPTIONS','Bitmap budgets must be bounded positive integers and isCurrent must be a function.');
+    if(!positiveInteger(maxPixels)||maxPixels>134_217_728||!positiveInteger(maxCharacters)||maxCharacters>128_000_000||current!==undefined&&typeof current!=='function'||options.stableItemStates!==undefined&&typeof options.stableItemStates!=='boolean')fail('INVALID_POINT_BITMAP_OPTIONS','Expected bounded bitmap budgets and supported capture settings.');
     if(!root||typeof root!=='object'||!frame||frame.schema!=='neural-map-scene/1')fail('INVALID_POINT_BITMAP_FRAME','Expected a registered root and an accepted map frame.');
     if(active.has(root))fail('POINT_BITMAP_EXPORT_BUSY','This map already has an active bitmap snapshot.');active.add(root);leased=true;
     const expected=[{id:'main',frame},...frame.insets.map(inset=>({id:inset.id,frame:inset.frame}))],views:ViewSnapshot[]=[],outputs:OutputSnapshot[]=[],viewIds=new Set<string>(),canvases=new Set<HTMLCanvasElement>(),resources=new Map<PointImageResources,number>();let pixels=0;
@@ -97,7 +101,14 @@ export function snapshotPointBitmaps(root:HTMLElement,frame:MapFrame,settings:Po
     };
     const guard=()=>{check();if(current){let result:unknown,threw=false;try{result=(current as ()=>boolean)();}catch{threw=true;}check();if(threw)fail('POINT_BITMAP_CURRENT_FAILED','The map ownership callback failed during bitmap export.');if(result!==true)fail('POINT_BITMAP_STALE','The map owner changed during bitmap export.');}};
     const fragments:PointBitmapFragment[]=[];let characters=0;if(!outputs.length)guard();
-    for(const snapshot of outputs){guard();let encoded:unknown,threw=false;try{encoded=snapshot.canvas.toDataURL('image/png');}catch{threw=true;}guard();if(threw)fail('POINT_BITMAP_CAPTURE_FAILED','The accepted point canvas could not be encoded; check origin-clean image resources.');const uri=png(encoded,snapshot.width,snapshot.height,(maxCharacters as number)-characters);characters+=uri.length;
+    for(const snapshot of outputs){guard();let encoded:unknown,threw=false,scratch:HTMLCanvasElement|undefined;try{
+      const source=snapshot.output,stable=options.stableItemStates&&source.itemPaintScene?getStableItemPaintScene(snapshot.view.frame):undefined;
+      if(stable&&source.itemPaintScene!==stable){
+        scratch=root.ownerDocument.createElement('canvas');
+        if(!paintPointCanvas(scratch,snapshot.view.frame,source.pixelRatio??1,snapshot.view.id,snapshot.layerIds,source.imageResources,stable)||scratch.width!==snapshot.width||scratch.height!==snapshot.height)fail('POINT_BITMAP_CAPTURE_FAILED','The current point style could not be reproduced for export.');
+      }
+      encoded=(scratch??snapshot.canvas).toDataURL('image/png');
+    }catch{threw=true;}finally{if(scratch)releasePointCanvas(scratch);}guard();if(threw)fail('POINT_BITMAP_CAPTURE_FAILED','The accepted point canvas could not be encoded; check origin-clean image resources.');const uri=png(encoded,snapshot.width,snapshot.height,(maxCharacters as number)-characters);characters+=uri.length;
       fragments.push(Object.freeze({viewId:snapshot.view.id,target:Object.freeze({kind:'point' as const,layerId:snapshot.ids[snapshot.ids.length-1]!}),placement:'after',svg:'<image data-map-point-bitmap="" x="0" y="0" width="'+snapshot.view.frame.width+'" height="'+snapshot.view.frame.height+'" preserveAspectRatio="none" href="'+uri+'"/>'}));
     }
     check();return {status:'ok',value:Object.freeze(fragments)};

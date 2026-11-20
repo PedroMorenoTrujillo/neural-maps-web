@@ -133,6 +133,7 @@ export interface PlannedAnnotation {
 }
 export interface MapAnnotationScene {readonly items:readonly PlannedAnnotation[];readonly totalCount:number;readonly hiddenCount:number;readonly unresolved:readonly Readonly<{layerId:string;id:string;reason:'anchor-unavailable'|'mixed-views'}>[];}
 export interface MapOptions {
+  readonly itemAppearance?:import('./item-appearance.js').MapItemAppearance;
   /** Stable drawing order shared by Core picking, all Web surfaces and exports. */
   readonly layerOrder?:readonly import('@neural-maps/core').MapLayerOrderEntry[];
   readonly pointImages?:import('./point-image-types.js').PointImageResources;
@@ -152,6 +153,8 @@ export interface MapOptions {
   readonly labels?:MapLabelOptions;readonly tooltip?:MapTooltipOptions;
   readonly onHover?:(context:MapItemContext|undefined)=>void;
   readonly viewBounds?:Bounds;
+  /** Retain the source coordinate at the center and the zoom of uncontrolled views during compatible updates. */
+  readonly preserveViewOnUpdate?:boolean;
   readonly insets?:readonly MapInsetOptions[];readonly onInsetCameraChange?:(id:string,camera:MapCamera)=>void;
   readonly rasterLayers?:readonly PreparedRasterLayer[];readonly onRasterTileEvent?:(event:RasterTileEvent)=>void;
   readonly hiddenLayers?:readonly string[];readonly showLegend?:boolean;readonly legendPosition?:'bottom-left'|'top-right';readonly layerLabels?:Readonly<Record<string,string>>;readonly onLayerVisibilityChange?:(hiddenLayers:readonly string[])=>void;

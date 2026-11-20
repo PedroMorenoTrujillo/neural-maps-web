@@ -24,6 +24,8 @@ export {createPointEditor} from './point-editor.js';
 export {updatePointLayer} from './point-updates.js';
 export {createDrilldown} from './drilldown.js';
 export {renderMapSvg,exportMapCsv,planWebMap} from './svg.js';
+export {getMapItemClassNames,getMapItemNormalStyle} from './item-appearance.js';
+export type {MapItemAppearance,MapItemLayerAppearance,MapItemPaint,MapItemPaintStyle,MapPaintKind,MapPaintState} from './item-appearance.js';
 
 
 

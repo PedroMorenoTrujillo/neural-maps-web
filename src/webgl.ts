@@ -3,6 +3,7 @@ import {visitPointLayer,pointSymbolVertices,pointSymbols,isPreparedPointImage} f
 import type {MapFrame,MapResult,MapDiagnostic,BuiltinPointSymbol} from '@neural-maps/core';
 import {getFrameMapPatterns,getFramePattern} from './patterns.js';
 import type {MapPatternContext} from './patterns.js';
+import {getItemPaintStyle,getMapItemPaintScene,itemPaintScope} from './item-appearance.js';
 
 export interface WebglPointRendererOptions {
  readonly maxPoints?:number;
@@ -72,9 +73,9 @@ void main(){
  float d=v_symbol==0?length(q)-v_radiusStroke.x:polygonDistance(q,v_radiusStroke.x);
  float aa=max(fwidth(d),0.0001),fillCoverage=1.0-smoothstep(-aa,aa,d);
  float strokeCoverage=v_radiusStroke.y>0.0?1.0-smoothstep(v_radiusStroke.y*0.5-aa,v_radiusStroke.y*0.5+aa,abs(d)):0.0;
- float fillAlpha=v_fill.a*fillCoverage,strokeAlpha=v_stroke.a*strokeCoverage,alpha=strokeAlpha+fillAlpha*(1.0-strokeAlpha);
+ float fillAlpha=v_fill.a*fillCoverage,strokeAlpha=strokeCoverage,alpha=strokeAlpha+fillAlpha*(1.0-strokeAlpha);
  if(alpha<=0.0)discard;
- outColor=vec4(v_stroke.rgb*strokeAlpha+v_fill.rgb*fillAlpha*(1.0-strokeAlpha),alpha);
+ outColor=v_stroke.a*vec4(v_stroke.rgb*strokeAlpha+v_fill.rgb*fillAlpha*(1.0-strokeAlpha),alpha);
 }`;
 function optionsOwn(value:unknown):Record<string,unknown>|undefined {
  if(!value||typeof value!=='object'||Array.isArray(value)||(Object.getPrototypeOf(value)!==Object.prototype&&Object.getPrototypeOf(value)!==null))return;
@@ -133,11 +134,23 @@ export function createWebglPointRenderer(canvas:HTMLCanvasElement,options:WebglP
     const requested=Number.isFinite(pixelRatio)&&pixelRatio>0?pixelRatio:1,ratio=Math.min(3,requested,viewportLimit/Math.max(frame.width,frame.height),Math.sqrt(16_777_216/(frame.width*frame.height))),width=Math.max(1,Math.floor(frame.width*ratio)),height=Math.max(1,Math.floor(frame.height*ratio));if(canvas.width!==width)canvas.width=width;if(canvas.height!==height)canvas.height=height;
     gl.viewport(0,0,width,height);gl.disable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);gl.disable(gl.SCISSOR_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);clear();const registry=getFrameMapPatterns(frame),patterns=registry.enabled&&(!!registry.resolve||registry.assignments.some(rule=>rule.kind===undefined||rule.kind==='point'||rule.kind==='bubble'||rule.kind==='cluster')); 
     const item:{kind:MapPatternContext['kind'];id:string;name:string|undefined;value:number|null;layerId:string;viewId:string}={kind:'point',id:'',name:undefined,value:null,layerId:'',viewId};let count=0;
-    for(const layer of ordered.value)visitPointLayer(layer,(x,y,radius,color,opacity,stroke,strokeWidth,members,symbol='circle',rotation=0,id,name,value,_colorValue,presentation)=>{
-     if(radius<=0)return;if(isPreparedPointImage(symbol))throw new PaintFailure('WEBGL_IMAGE_SYMBOL_UNSUPPORTED','PNG image symbols require the Canvas2D or SVG renderer.');if(typeof symbol!=='string')throw new PaintFailure('WEBGL_CUSTOM_SYMBOL_UNSUPPORTED','Prepared custom vector symbols require the Canvas2D or SVG renderer.');if(members>1&&presentation?.clusterLabel!==false)throw new PaintFailure('WEBGL_CLUSTER_TEXT_UNSUPPORTED','Cluster count labels require the Canvas2D or SVG renderer.');
-     if(patterns){item.kind=members>1?'cluster':layer.type;item.layerId=layer.id;item.id=id!;item.name=name;item.value=value??null;const resolved=getFramePattern(frame,item);if(resolved.status==='invalid')throw new PaintFailure('WEBGL_PATTERN_RESOLUTION_FAILED','Point pattern capability resolution failed.');if(resolved.value)throw new PaintFailure('WEBGL_POINT_PATTERN_UNSUPPORTED','Assigned point patterns require the Canvas2D or SVG renderer.');}
-     if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(radius)||!Number.isFinite(strokeWidth)||!Number.isFinite(opacity)||!Number.isFinite(rotation)||opacity<0||opacity>1||strokeWidth<0||!shapeIndex.has(symbol))throw new PaintFailure('INVALID_WEBGL_GLYPH','The streamed glyph metadata is invalid.');reserve(count+1);const f=count*8,b=count*STRIDE,fill=rgb(color),outline=rgb(stroke);floats![f]=x;floats![f+1]=y;floats![f+2]=radius;floats![f+3]=strokeWidth;floats![f+4]=(rotation%360)*Math.PI/180;floats![f+5]=shapeIndex.get(symbol)!;bytes![b+24]=(fill>>>16)&255;bytes![b+25]=(fill>>>8)&255;bytes![b+26]=fill&255;bytes![b+27]=Math.round(opacity*255);bytes![b+28]=(outline>>>16)&255;bytes![b+29]=(outline>>>8)&255;bytes![b+30]=outline&255;bytes![b+31]=255;count++;
-    });
+    const scene=getMapItemPaintScene(frame);
+    for(const layer of ordered.value){
+     const pointStyles=itemPaintScope(frame,layer.type,layer.id),clusterStyles=layer.clustered?itemPaintScope(frame,'cluster',layer.id):undefined;
+     visitPointLayer(layer,(x,y,radius,color,opacity,stroke,strokeWidth,members,symbol='circle',rotation=0,id,name,value,_colorValue,presentation)=>{
+      if(radius<=0)return;
+      const kind=members>1?'cluster':layer.type,style=getItemPaintStyle(members>1?clusterStyles:pointStyles,scene,kind,layer.id,id!,viewId,presentation?.className),alpha=style?.opacity??1,scale=style?.radiusScale??1;
+      if(alpha===0)return;
+      if(isPreparedPointImage(symbol))throw new PaintFailure('WEBGL_IMAGE_SYMBOL_UNSUPPORTED','PNG image symbols require the Canvas2D or SVG renderer.');if(typeof symbol!=='string')throw new PaintFailure('WEBGL_CUSTOM_SYMBOL_UNSUPPORTED','Prepared custom vector symbols require the Canvas2D or SVG renderer.');if(members>1&&presentation?.clusterLabel!==false&&style?.labelColor!=='none')throw new PaintFailure('WEBGL_CLUSTER_TEXT_UNSUPPORTED','Cluster count labels require the Canvas2D or SVG renderer.');
+      if(patterns&&style?.fill===undefined){item.kind=kind;item.layerId=layer.id;item.id=id!;item.name=name;item.value=value??null;const resolved=getFramePattern(frame,item);if(resolved.status==='invalid')throw new PaintFailure('WEBGL_PATTERN_RESOLUTION_FAILED','Point pattern capability resolution failed.');if(resolved.value)throw new PaintFailure('WEBGL_POINT_PATTERN_UNSUPPORTED','Assigned point patterns require the Canvas2D or SVG renderer.');}
+      radius*=scale;
+      color=style?.fill??color;
+      opacity=color==='none'?0:style?.fillOpacity??opacity;
+      stroke=style?.stroke??stroke;
+      strokeWidth=stroke==='none'?0:(style?.strokeWidth??strokeWidth)*scale;
+      if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(radius)||!Number.isFinite(strokeWidth)||!Number.isFinite(opacity)||!Number.isFinite(rotation)||opacity<0||opacity>1||strokeWidth<0||!shapeIndex.has(symbol))throw new PaintFailure('INVALID_WEBGL_GLYPH','The streamed glyph metadata is invalid.');reserve(count+1);const f=count*8,b=count*STRIDE,fill=color==='none'?0:rgb(color),outline=stroke==='none'?0:rgb(stroke);floats![f]=x;floats![f+1]=y;floats![f+2]=radius;floats![f+3]=strokeWidth;floats![f+4]=(rotation%360)*Math.PI/180;floats![f+5]=shapeIndex.get(symbol)!;bytes![b+24]=(fill>>>16)&255;bytes![b+25]=(fill>>>8)&255;bytes![b+26]=fill&255;bytes![b+27]=Math.round(opacity*255);bytes![b+28]=(outline>>>16)&255;bytes![b+29]=(outline>>>8)&255;bytes![b+30]=outline&255;bytes![b+31]=Math.round(alpha*255);count++;
+     });
+    }
     if(count){gl.useProgram(program!);gl.uniform4f(viewport!,frame.width,frame.height,Math.max(frame.width/width,frame.height/height)*2,0);gl.bindVertexArray(vao!);gl.bindBuffer(gl.ARRAY_BUFFER,instances!);if(gpuCapacity!==capacity){gl.bufferData(gl.ARRAY_BUFFER,capacity*STRIDE,gl.DYNAMIC_DRAW);gpuCapacity=capacity;}gl.bufferSubData(gl.ARRAY_BUFFER,0,bytes!,0,count*STRIDE);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,count);gl.bindVertexArray(null);}
     if(gl.isContextLost()){status='lost';dropGpu(false);return fallback('WEBGL_CONTEXT_LOST','The GPU context is lost; use a separate fallback surface.');}if(gl.getError()!==gl.NO_ERROR)throw new PaintFailure('WEBGL_DRAW_FAILED','The GPU instance upload or draw failed.');drawCount=count;lastDiagnostic=undefined;return true;
    }catch(error){try{if(!gl.isContextLost())clear();}catch{/* The parent will hide the failed surface. */}return fallback(error instanceof PaintFailure?error.code:'WEBGL_DRAW_FAILED',error instanceof PaintFailure?error.message:'Unable to paint streamed GPU glyphs.');}

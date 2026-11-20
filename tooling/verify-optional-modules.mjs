@@ -20,7 +20,7 @@ const entries={
  composition:['prepareMapAnchor','resolveMapAnchor','createMapComposition','createNeuralChartsComposition'],
  heatmap:['prepareGeoHeatmapLayer','preparePlanarHeatmapLayer','prepareHeatmapGrid','prepareHeatmapLayerGrid','exportHeatmapGridBuffers','createHeatmapSampler','sampleHeatmapGrid','createHeatmapColorSampler','renderHeatmapImage','sampleHeatmapPixel','encodeHeatmapImage','serializeHeatmapImage','createHeatmapOverlay'],
  accessibility:['createMapAccessibility'],
- ssr:['planWebMap','renderMapSvg','pointSymbolPath','getMapLabels','getColorLegends','colorLegendViewport','renderColorLegendsSvg','getMapAnnotations','getBubbleLegends','bubbleLegendViewport','renderBubbleLegendsSvg','getPatternDefinitions','getFrameMapPatterns','getFramePatternFill','getFrameMapAppearance','resolveRegionStyle','mapCreditItems','isPointImageResources','getPointImageDefinitions','getPointImageGlyph'],
+ ssr:['planWebMap','renderMapSvg','pointSymbolPath','getMapLabels','getColorLegends','colorLegendViewport','renderColorLegendsSvg','getMapAnnotations','getBubbleLegends','bubbleLegendViewport','renderBubbleLegendsSvg','getPatternDefinitions','getFrameMapPatterns','getFramePatternFill','getFrameMapAppearance','resolveRegionStyle','mapCreditItems','getMapItemClassNames','getMapItemNormalStyle','isPointImageResources','getPointImageDefinitions','getPointImageGlyph'],
 };
 const optionalOwners=['sonification.js','sonification-speech.js','motion.js','cluster-motion.js','data-motion.js','responsive.js','composition.js','charts-composition.js','data.js','public-sheet.js','data-export.js','heatmap-overlay.js','heatmap-interpolation.js','accessibility.js'];
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');

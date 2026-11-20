@@ -9,6 +9,8 @@ export {getBubbleLegends,bubbleLegendViewport} from '../bubble-legends.js';
 export {renderBubbleLegendsSvg} from '../bubble-legend-svg.js';
 export {getPatternDefinitions,getFrameMapPatterns,getFramePatternFill} from '../patterns.js';
 export {getFrameMapAppearance,resolveRegionStyle,mapCreditItems} from '../appearance.js';
+export {getMapItemClassNames,getMapItemNormalStyle} from '../item-appearance.js';
+export type {MapItemPaintStyle} from '../item-appearance.js';
 export {isPointImageResources} from '../point-image-resources.js';
 export {getPointImageDefinitions,getPointImageGlyph} from '../point-image-svg.js';
 export type {MapOptions,MapLabelScene,MapColorLegendScene} from '../types.js';

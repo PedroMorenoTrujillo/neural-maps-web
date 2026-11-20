@@ -5,6 +5,7 @@ import {isPointImageResources,resolvePointImage} from './point-image-resources.j
 import type {PointImageResources,PointImageStatus} from './point-image-types.js';
 import {PointImageError,imageInvalid} from './point-image-source.js';
 import type {MapOptions} from './types.js';
+import {baselineItemPaint} from './item-appearance-svg.js';
 
 export type PointImageGlyphInput=Pick<PlannedPoint,'symbol'|'radius'|'rotation'|'opacity'|'stroke'|'strokeWidth'>;
 export interface PointImageDefinition {readonly id:string;readonly href:string;}
@@ -72,10 +73,10 @@ export function getPointImageGlyph(point:PointImageGlyphInput,resources:PointIma
   return Object.freeze({status,definitionId:result.status==='ok'?definitionId(root,result.value.assetId):undefined,left,top,width,height,rotation:point.rotation,opacity:point.opacity,stroke:point.stroke,strokeWidth:point.strokeWidth,placeholderStroke:status==='error'||status==='disposed'?'#b91c1c':'#64748b',title});
 }
 /** PNG color is intrinsic; point.color and fill patterns never recolor image pixels. */
-export function serializePointImageGlyph(point:PointImageGlyphInput,resources:PointImageResources|undefined,rootNamespace:string):string {
+export function serializePointImageGlyph(point:PointImageGlyphInput,resources:PointImageResources|undefined,rootNamespace:string,styled=false):string {
   const glyph=getPointImageGlyph(point,resources,rootNamespace);if(!glyph)return '';
   const box='x="'+glyph.left+'" y="'+glyph.top+'" width="'+glyph.width+'" height="'+glyph.height+'"',rotation=glyph.rotation?' transform="rotate('+glyph.rotation+')"':'',open='<g data-point-image-state="'+glyph.status+'"'+rotation+'>';
-  if(glyph.status!=='ready')return open+'<title>'+escape(glyph.title)+'</title><rect '+box+' fill="none" stroke="'+glyph.placeholderStroke+'" stroke-width="'+Math.max(1,glyph.strokeWidth)+'" stroke-dasharray="4 3" opacity="'+glyph.opacity+'"/></g>';
-  const pixels='<use href="#'+glyph.definitionId+'" transform="translate('+glyph.left+' '+glyph.top+') scale('+glyph.width+' '+glyph.height+')" opacity="'+glyph.opacity+'"/>',border=glyph.strokeWidth>0?'<rect '+box+' fill="none" stroke="'+escape(glyph.stroke)+'" stroke-width="'+glyph.strokeWidth+'" stroke-linejoin="round"/>':'';
+  if(glyph.status!=='ready')return open+'<title>'+escape(glyph.title)+'</title><rect '+box+' fill="none" stroke="'+glyph.placeholderStroke+'" stroke-width="'+Math.max(1,glyph.strokeWidth)+'" stroke-dasharray="4 3" opacity="'+glyph.opacity+'"'+(styled?' data-map-item-stroke="" data-map-item-image=""'+baselineItemPaint('none',glyph.placeholderStroke,Math.max(1,glyph.strokeWidth),glyph.opacity):'')+'/></g>';
+  const pixels='<use href="#'+glyph.definitionId+'" transform="translate('+glyph.left+' '+glyph.top+') scale('+glyph.width+' '+glyph.height+')" opacity="'+glyph.opacity+'"'+(styled?' data-map-item-image=""'+baselineItemPaint('none','none',0,glyph.opacity):'')+'/>',border=styled||glyph.strokeWidth>0?'<rect '+box+' fill="none" stroke="'+escape(glyph.stroke)+'" stroke-width="'+glyph.strokeWidth+'" stroke-linejoin="round"'+(styled?' data-map-item-stroke=""'+baselineItemPaint('none',glyph.stroke,glyph.strokeWidth):'')+'/>':'';
   return open+pixels+border+'</g>';
 }
