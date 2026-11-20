@@ -40,4 +40,6 @@ Shared tooltip/query contexts identify planar `coordinateSpace` and expose `sour
 
 `preparePositionedPointLayer` accepts projected pairs with an explicit source projection and placements by original region ID. These glyphs participate in normal selection and export. `createPointEditor` edits direct geographic coordinates. Rebuild the positioned layer when its input XY pair or referenced geometry changes.
 
+Run `node tooling/verify-positioned-geography-browser.mjs` with Chromium to check placement, picking, SVG export and Orthographic latitude-band fill. The check uses SVG and Canvas at DPR 1 and 2.
+
 Validation uses source pairs beyond WGS84 bounds, metric coordinates, original marker/flow values, CSV/row/column JSON and typed table checks, actual SDK DOM interaction and rollback. It does not claim a CRS conversion, physical browser/device acceptance or planar editor support.
