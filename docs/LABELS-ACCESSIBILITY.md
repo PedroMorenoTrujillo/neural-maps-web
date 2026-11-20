@@ -33,6 +33,8 @@ The explorer takes the map title and description by default. Its item format sup
 
 Arrow keys navigate the bounded window by default, Home and End reach its ends and Tab leaves it. Enter and Space activate the focused map item through the same controller path as native input. An application can provide `onActivate` to manage activation itself or handle an annotation. Focus follows a surviving item across a scene update. Removing the explorer returns its focus to the map if the map still exists. At either end of the original data table, focus moves to the enabled pagination control when the current button becomes disabled. Original rows remain available separately from visible symbols, including geometry-free rows and originals behind clusters. Rate-limited announcements cover accepted data and visibility events. Set `navigation: true` to include accepted camera events.
 
+Live map and inset SVGs expose named groups so assistive technology can reach interactive glyphs. The explorer keeps a visible focus outline during roving keyboard focus. Its table caption and headers describe the original fields, and a polite live status announces the current page and source row count when they change. Use the existing status if you embed the original-data table. Screen readers may coalesce competing live announcements from the same action.
+
 The optional Chromium check uses authored synthetic shapes and the public module imports.
 
 ```sh

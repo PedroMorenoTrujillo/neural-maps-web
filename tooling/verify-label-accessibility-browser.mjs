@@ -111,6 +111,10 @@ try{
   assert.deepEqual([...labels.live].sort(),[...labels.exported].sort());
   assert(labels.pattern);
   assert(labels.textMarker);
+  assert.equal(await page.locator('.nm-map-surface').getAttribute('role'),'group');
+  assert.equal(await page.locator('svg[data-neural-map]').getAttribute('role'),'group');
+  assert.equal(await page.locator('[data-map-inset="details"] > svg').first().getAttribute('role'),'group');
+  assert.equal(await page.evaluate(()=>new DOMParser().parseFromString(testApi.map.exportSvg(),'image/svg+xml').documentElement.getAttribute('role')),'img');
   results.push({interiorSourceLabel:true,sameLabelScene:true,insetClip:true,clusterRotation:true,pattern:true,textMarker:true});
 
   const layers=page.getByRole('group',{name:'Capas del mapa',exact:true});
@@ -163,6 +167,11 @@ try{
   assert.equal(await explorer.locator('tbody tr td').first().textContent(),'no-polygon');
   assert.equal(await explorer.locator('tbody tr td').nth(3).textContent(),'absent');
   assert.equal(await currentText(),'Página anterior');
+  const tableStatus=explorer.locator('[data-map-a11y-table-status][role="status"]');
+  await page.waitForFunction(()=>document.querySelector('[data-map-a11y-table-status]')?.textContent.includes('Página 2'));
+  assert.equal(await tableStatus.textContent(),'Tabla original. Página 2 de 2; 3 filas.');
+  assert.equal(await tableStatus.getAttribute('aria-live'),'polite');
+  assert.equal(await tableStatus.getAttribute('aria-atomic'),'true');
   await page.locator('#after').focus();
   await page.evaluate(()=>testApi.ok(testApi.map.setCamera({zoom:1.08,panX:0,panY:0})));
   assert.equal(await currentText(),'After map');
