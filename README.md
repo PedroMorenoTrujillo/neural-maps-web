@@ -65,7 +65,7 @@ export function unmount() {
 
 ## Source and license
 
-[GitHub repository](https://github.com/PedroMorenoTrujillo/neural-maps-web) · [Issue tracker](https://github.com/PedroMorenoTrujillo/neural-maps-web/issues) (repository access required).
+[GitHub repository](https://github.com/PedroMorenoTrujillo/neural-maps-web) · [Issue tracker](https://github.com/PedroMorenoTrujillo/neural-maps-web/issues).
 
 MIT © Pedro Moreno Trujillo. See the included `LICENSE` file. Third-party maps and datasets retain their own licenses and attribution requirements.
 
