@@ -63,3 +63,21 @@ test('selected points and routes report source zero, explicit null and absence',
   const owner=unwrap(createMapSelection(map,{mode:'multiple',selected}));
   assert.deepEqual(owner.getState().items.map(item=>item.value),[...values,...values]);
 });
+
+test('item-only owner toggles a tile, preserves native region selection and respects opt-out',t=>{
+ const tiles=unwrap(prepareTileLayer([{id:'tile0',x:0,y:0,value:0}],{id:'tiles',source}));
+ const s=setup(t,{selectedId:undefined,selectedArea:undefined,tileLayers:[tiles]});
+ assert.equal(createMapSelection(s.map,{scope:'unknown'}).status,'invalid');
+ const owner=unwrap(createMapSelection(s.map,{scope:'items',behavior:'toggle',style:{padding:0}}));
+ assert.equal(owner.select(a).status,'invalid');
+ const tile=()=>node(s,'data-tile','tile0');
+ click(s,tile());assert.deepEqual(ids(owner),['tile0']);
+ assert.equal(s.host.querySelector('[data-map-selection-owner] path').getAttribute('d'),tile().getAttribute('d'));
+ keypress(s,tile());assert.deepEqual(ids(owner),[]);
+ click(s,tile());s.map.select('a');assert.deepEqual(ids(owner),[]);
+ assert.equal(s.map.captureState().selectedId,'a');
+ click(s,tile());
+ unwrap(s.map.updateOptions({interaction:{layers:{tiles:{selection:false}}}}));
+ assert.equal(s.host.querySelector('[data-selection-kind="tile"]'),null);
+ owner.clear();click(s,tile());assert.deepEqual(ids(owner),[]);
+});

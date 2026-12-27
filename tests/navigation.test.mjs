@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseHTML} from 'linkedom';
-import {createMap,prepareMap,resolveMapNavigation} from '../dist/index.js';
+import {createMap,prepareMap,preparePointLayer,resolveMapNavigation} from '../dist/index.js';
 const source={title:'Fixture',url:'local:',version:'1',license:'MIT',attribution:'Fixture'};
 const data=prepareMap({type:'FeatureCollection',features:[{type:'Feature',id:'region',properties:{name:'Region'},geometry:{type:'Polygon',coordinates:[[[0,0],[10,0],[10,10],[0,10],[0,0]]]}}]},{source}).value;
 function mounted(navigation){const {document,window}=parseHTML('<html><body><div id="map"></div></body></html>');const map=createMap(document.getElementById('map'),data,{navigation,wheel:'always'});assert.equal(map.status,'ok');return {document,window,map:map.value};}
@@ -19,7 +19,40 @@ test('keyboard pans explicitly while regular arrows preserve region navigation',
  const {map,document,window}=mounted({panStep:25}),surface=document.querySelector('.nm-map-surface');dispatch(window,surface,'keydown',{key:'ArrowLeft',shiftKey:true});assert.equal(map.getFrame().camera.panX,25);assert.equal(map.captureState().selectedId,null);dispatch(window,surface,'keydown',{key:'ArrowRight',shiftKey:false});assert.equal(map.captureState().selectedId,'region');assert.equal(map.getFrame().camera.panX,25);map.destroy();
 });
 test('double click can be disabled without changing selection or camera',()=>{
- const {map,document,window}=mounted({doubleClick:false}),region=document.querySelector('[data-feature]');const before=map.getFrame();dispatch(window,region,'dblclick',{clientX:400,clientY:230});assert(map.getFrame()===before);assert.equal(map.captureState().selectedId,null);map.updateOptions({navigation:{doubleClick:'zoom'}});dispatch(window,document.querySelector('[data-feature]'),'dblclick',{clientX:400,clientY:230});assert.equal(map.getFrame().camera.zoom,2);assert.equal(map.captureState().selectedId,null);map.destroy();
+ const {map,document,window}=mounted({doubleClick:false}),region=document.querySelector('[data-feature]');const before=map.getFrame();dispatch(window,region,'dblclick',{clientX:400,clientY:230});assert(map.getFrame()===before);assert.equal(map.captureState().selectedId,null);map.updateOptions({navigation:{doubleClick:'zoom',zoomFactor:1.75}});dispatch(window,document.querySelector('[data-feature]'),'dblclick',{clientX:400,clientY:230});assert.equal(map.getFrame().camera.zoom,1.75);assert.equal(map.captureState().selectedId,null);map.destroy();
+});
+test('a zoom double click activates the region only once',()=>{
+ const {map,document,window}=mounted({doubleClick:'zoom',transitionDuration:0});
+ try{
+   const selections=[];
+   map.subscribe(event=>{if(event.type==='selection')selections.push(event.item?.id);});
+   const pointer={clientX:400,clientY:230,pointerType:'mouse'};
+   dispatch(window,document.querySelector('[data-feature]'),'click',{...pointer,detail:1});
+   dispatch(window,document.querySelector('[data-feature]'),'click',{...pointer,detail:2});
+   dispatch(window,document.querySelector('[data-feature]'),'dblclick',{...pointer,detail:2});
+   assert.deepEqual(selections,['region']);
+   assert.equal(map.getFrame().camera.zoom,1.5);
+ }finally{map.destroy();}
+});
+
+test('cluster activation fits its members up to the configured zoom multiplier',()=>{
+  const layer=preparePointLayer([
+    {id:'a',coordinate:[4,4]},{id:'b',coordinate:[4.01,4.01]},{id:'c',coordinate:[4.02,4.02]}
+  ],{id:'observations',source,cluster:{enabled:true,cellSize:64,minPoints:2}});
+  assert.equal(layer.status,'ok');
+  const {map,document,window}=mounted({maxClusterZoomFactor:2.5});
+  try{
+    assert.equal(map.updateOptions({pointLayers:[layer.value]}).status,'ok');
+    const cluster=document.querySelector('[data-point^="cluster:"]');
+    assert.ok(cluster);
+    dispatch(window,cluster,'keydown',{key:'Enter'});
+    assert.equal(map.getFrame().camera.zoom,2.5);
+    const previous=map.getFrame();
+    assert.equal(map.updateOptions({navigation:{maxClusterZoomFactor:0.5}}).status,'invalid');
+    assert.equal(map.getFrame(),previous);
+  }finally{
+    map.destroy();
+  }
 });
 test('invalid navigation options reject transactionally and copy mutable configuration',()=>{
  const options={buttons:['zoomIn'],labels:{zoomIn:'Zoom'}};const resolved=resolveMapNavigation(options);assert.equal(resolved.status,'ok');options.buttons.push('reset');options.labels.zoomIn='Changed';assert.deepEqual(resolved.value.buttons,['zoomIn']);assert.equal(resolved.value.labels.zoomIn,'Zoom');assert(Object.isFrozen(resolved.value.labels));

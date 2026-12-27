@@ -166,7 +166,9 @@ export function resolveRegionStyle(feature:Pick<MapRegion,'id'|'color'>,appearan
   const rules=names?.map(name=>appearance.regionClasses[name]);
   const classStyle:RegionStyle|undefined=rules?.length?Object.assign({},...rules):undefined;
   const className=names?.length?names.map(name=>'nm-style-'+name).join(' '):undefined;
-  const style={...common,...classStyle,...own,...layer,...specific,...selected};
+  const style=state==='normal'&&!classStyle&&own===emptyStyle&&!layer&&!specific
+    ? common
+    : {...common,...classStyle,...own,...layer,...specific,...selected};
   if(state!=='normal'){
     const classStates=rules?.map(rule=>rule?.states?.[state])??[];
     Object.assign(style,common.states?.[state],...classStates,own.states?.[state],layer?.states?.[state],specific?.states?.[state]);
@@ -204,6 +206,13 @@ export function regionStyleAttributes(style:ResolvedRegionStyle,geometry:MapRegi
 /** Patch appearance resources without replacing geographic SVG nodes. */
 export function paintMapFrameAppearance(svg:SVGSVGElement,frame:MapFrame,appearance=getFrameMapAppearance(frame),foregroundBorder=false):void{
   svg.setAttribute('font-family',appearance.fontFamily);const background=svg.querySelector<SVGRectElement>('[data-map-background]');if(background)background.setAttribute('fill',appearance.background);
+  for(const globe of svg.querySelectorAll('[data-map-globe]')){
+    const id=globe.closest('[data-map-inset]')?.getAttribute('data-map-inset');
+    const inset=id?frame.insets.find(view=>view.id===id):undefined;
+    const palette=inset?getFrameMapAppearance(inset.frame):appearance;
+    globe.setAttribute('fill',palette.surface);
+    globe.setAttribute('stroke',palette.mutedTextColor);
+  }
   const rootClip=svg.querySelector<SVGRectElement>('[data-map-frame-clip]');rootClip?.setAttribute('rx',String(appearance.borderRadius));
   let border=svg.querySelector<SVGRectElement>('[data-map-border]');if(!appearance.borderWidth||foregroundBorder){border?.remove();return;}if(!border){border=svg.ownerDocument.createElementNS('http://www.w3.org/2000/svg','rect');border.setAttribute('data-map-border','');(background?.parentElement??svg).append(border);}
   const width=appearance.borderWidth;for(const [name,value] of Object.entries({x:width/2,y:width/2,width:Math.max(0,frame.width-width),height:Math.max(0,frame.height-width),rx:Math.max(0,appearance.borderRadius-width/2),fill:'none',stroke:appearance.borderColor,'stroke-width':width,'pointer-events':'none'}))border.setAttribute(name,String(value));

@@ -2,6 +2,9 @@ import {readMapTable,readMapTextTable} from '@neural-maps/core';
 import type {MapResult,MapFrame,DataTable,CsvMapData,MapTableData,MapTableInput,MapTableOptions,MapTextTableOptions,PreparedMap} from '@neural-maps/core';
 import type {MapCatalogLoader,MapCatalogLoadOptions} from './catalog.js';
 import type {MapController,DataLoaderOptions,MapDataLoader,DataRefreshState} from './types.js';
+import {updateMapLayers} from './layer-updates.js';
+import type {MapLayerChange,MapLayerUpdateOptions} from './layer-updates.js';
+import {withSourceAbort} from './source-bytes.js';
 const invalid=(code:string,message:string):Extract<MapResult<never>,{status:'invalid'}>=>({status:'invalid',diagnostic:{code,message,path:'data'}});
 export interface HtmlTableOptions {
   readonly header?:boolean;
@@ -105,8 +108,28 @@ export async function loadMapData(
   }
 }
 
+interface RefreshOptions<T> extends Omit<DataLoaderOptions,'load'> {
+  readonly load:(context:Parameters<DataLoaderOptions['load']>[0])=>T|Promise<T>;
+}
+
+export interface MapLayerDataRefresh extends MapLayerUpdateOptions {readonly changes?:readonly MapLayerChange[];}
+export interface MapLayerDataLoaderOptions extends RefreshOptions<MapLayerDataRefresh> {}
+
 /** Optional acquisition owner. Loading never changes geometry and latest refresh wins. */
 export function createDataLoader(controller:MapController,options:DataLoaderOptions):MapResult<MapDataLoader>{
+  return createRefreshLoader(controller,options,measurements=>Array.isArray(measurements)?
+    controller.updateOptions({data:measurements}):invalid('INVALID_MEASUREMENTS','Data loading must return an array of measurements.'));
+}
+
+/** Load observations and prepared layer edits from one feed and apply them in one map transaction. */
+export function createMapLayerDataLoader(controller:MapController,options:MapLayerDataLoaderOptions):MapResult<MapDataLoader>{
+  return createRefreshLoader(controller,options,value=>{
+    if(!value||typeof value!=='object'||Array.isArray(value))return invalid('INVALID_LAYER_DATA','Expected a refresh with measurements or layer changes.');
+    return updateMapLayers(controller,value.changes??[],{data:value.data});
+  });
+}
+
+function createRefreshLoader<T>(controller:MapController,options:RefreshOptions<T>,apply:(data:T)=>MapResult<MapFrame>):MapResult<MapDataLoader>{
   if(controller.isDestroyed())return invalid('MAP_DESTROYED','Cannot load data into a destroyed map.');if(!options||typeof options.load!=='function')return invalid('INVALID_DATA_LOADER','Expected a data loading callback.');
   const interval=options.intervalMs;if(interval!==undefined&&(!Number.isInteger(interval)||interval<250||interval>2_147_483_647)||options.autoStart!==undefined&&typeof options.autoStart!=='boolean')return invalid('INVALID_DATA_INTERVAL','Polling interval must be an integer from 250 to 2147483647 ms.');
   let running=false,loading=false,destroyed=false,revision=0,timer:ReturnType<typeof setTimeout>|undefined,pending:AbortController|undefined;
@@ -118,7 +141,14 @@ export function createDataLoader(controller:MapController,options:DataLoaderOpti
   function failure(result:Extract<MapResult<never>,{status:'invalid'}>){try{options.onError?.(result.diagnostic);}catch{/* The original diagnostic is returned. */}return result;}
   async function refresh():Promise<MapResult<MapFrame>>{
     if(destroyed)return invalid('DATA_LOADER_DESTROYED','Data loading has been destroyed.');cancel();const request=revision,abort=new AbortController(),data=controller.getData();pending=abort;loading=true;emit();
-    try{if(cancelled(request,abort))return invalid('DATA_LOAD_CANCELLED','Data loading was cancelled.');const measurements=await options.load({signal:abort.signal,data});if(cancelled(request,abort))return invalid('DATA_LOAD_CANCELLED','Data loading was cancelled.');if(controller.getData()!==data)return failure(invalid('DATA_SOURCE_CHANGED','The source geometry changed while measurements were loading.'));if(!Array.isArray(measurements))return failure(invalid('INVALID_MEASUREMENTS','Data loading must return an array of measurements.'));const result=controller.updateOptions({data:measurements});return result.status==='invalid'?failure(result):result;}
+    try{
+      if(cancelled(request,abort))return invalid('DATA_LOAD_CANCELLED','Data loading was cancelled.');
+      const payload=await withSourceAbort(Promise.resolve(options.load({signal:abort.signal,data})),abort.signal);
+      if(cancelled(request,abort))return invalid('DATA_LOAD_CANCELLED','Data loading was cancelled.');
+      if(controller.getData()!==data)return failure(invalid('DATA_SOURCE_CHANGED','The source geometry changed while measurements were loading.'));
+      const result=apply(payload);
+      return result.status==='invalid'?failure(result):result;
+    }
     catch(error){if(cancelled(request,abort))return invalid('DATA_LOAD_CANCELLED','Data loading was cancelled.');return failure(invalid('DATA_LOAD_ERROR',error instanceof Error?error.message:'Unable to load measurements.'));}
     finally{if(request===revision){pending=undefined;loading=false;emit();if(request===revision)schedule();}}
   }

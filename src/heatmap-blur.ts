@@ -41,3 +41,72 @@ export async function smoothHeatmapColors(
 }
 
 export const heatmapBlurRadius=(blur:number,resolution:number):number=>Math.round(blur*resolution);
+export const MAX_HEATMAP_EDGE_FEATHER=36;
+
+export function heatmapFeatherBudget(width:number,height:number){
+  return {bytes:width*height*2+height*6,work:width*height*7};
+}
+
+/** Fade measured pixels by Euclidean distance to the nearest unmeasured pixel. */
+export async function featherHeatmapEdges(
+  rgba:Uint8ClampedArray,width:number,height:number,radius:number,chunk:number,
+  signal:AbortSignal|undefined,yieldControl:()=>Promise<void>,
+):Promise<boolean>{
+  const limit=radius*radius;
+  const horizontal=new Uint16Array(width*height);
+  for(let y=0;y<height;y++){
+    if(signal?.aborted)return false;
+    const row=y*width;
+    let distance=radius;
+    for(let x=0;x<width;x++){
+      const index=row+x;
+      distance=rgba[index*4+3]===0?0:Math.min(radius,distance+1);
+      horizontal[index]=distance*distance;
+    }
+    distance=radius;
+    for(let x=width-1;x>=0;x--){
+      const index=row+x;
+      distance=rgba[index*4+3]===0?0:Math.min(radius,distance+1);
+      horizontal[index]=Math.min(horizontal[index]!,distance*distance);
+    }
+    if((y+1)%chunk===0&&y+1<height)await yieldControl();
+  }
+
+  const centers=new Uint16Array(height);
+  const starts=new Int32Array(height);
+  for(let x=0;x<width;x++){
+    if(signal?.aborted)return false;
+    // Each row contributes its squared horizontal distance plus a vertical parabola.
+    // Store only the rows that win, with the first pixel for which each one wins.
+    let used=0;
+    for(let y=0;y<height;y++){
+      const base=horizontal[y*width+x]!;
+      if(base>=limit)continue;
+      let start=0;
+      while(used>0){
+        const previous=centers[used-1]!;
+        const cross=Math.floor((base+y*y-horizontal[previous*width+x]!-previous*previous)/(2*(y-previous)))+1;
+        if(cross>starts[used-1]!){start=cross;break;}
+        used--;
+      }
+      if(start>=height)continue;
+      centers[used]=y;
+      starts[used++]=start;
+    }
+    if(used){
+      let active=0;
+      for(let y=0;y<height;y++){
+        if(active+1<used&&y===starts[active+1])active++;
+        const alpha=(y*width+x)*4+3;
+        if(rgba[alpha]===0)continue;
+        const center=centers[active]!,delta=y-center;
+        const squared=horizontal[center*width+x]!+delta*delta;
+        if(squared>=limit)continue;
+        const t=Math.sqrt(squared)/radius;
+        rgba[alpha]=Math.max(1,rgba[alpha]!*t*t*(3-2*t));
+      }
+    }
+    if((x+1)%chunk===0&&x+1<width)await yieldControl();
+  }
+  return !signal?.aborted;
+}

@@ -1,3 +1,4 @@
+import {pointEditTouchStarts} from './gestures.js';
 import {mapInteractionRule,queryInteractionItems} from './interaction.js';
 import {pixelToLonLat,lonLatToPixel,mapInsetAt,pointSymbolPath} from '@neural-maps/core';
 import type {MapFrame,MapResult,PlannedPoint,Position,XY} from '@neural-maps/core';
@@ -37,24 +38,34 @@ export function createPointEditor(map:MapController,options:PointEditorOptions):
     const shape=document.createElementNS('http://www.w3.org/2000/svg','path');shape.setAttribute('fill-rule','evenodd');shape.setAttribute('d',pointSymbolPath(d.point.symbol,d.point.radius,d.point.rotation));shape.setAttribute('transform',`translate(${value.pixel.x},${value.pixel.y})`);shape.setAttribute('fill',d.point.color);shape.setAttribute('fill-opacity','.65');shape.setAttribute('stroke','#0f172a');shape.setAttribute('stroke-width','2');ghost.replaceChildren(shape);options.onPreview?.(value);
   }
   listen(root,'pointerdown',event=>{
-    const e=event as PointerEvent;if(map.getFrame().coordinateSpace!=='geographic'){cancel('frame-changed');return;}suppressUntil=0;if(drag){if(drag.id!==e.pointerId){e.preventDefault();e.stopImmediatePropagation();cancel('multitouch');}return;}
-    const target=e.target as Element,annotation=target.closest?.('[data-annotation]');if(annotation&&mapInteractionRule(map.captureState().options.interaction,{kind:'annotation',layerId:annotation.getAttribute('data-annotation-layer')??undefined}).tracking)return;if(target!==root&&!target.closest?.('.nm-map-surface'))return;
+    const e=event as PointerEvent;if(map.getFrame().coordinateSpace!=='geographic'){cancel('frame-changed');return;}suppressUntil=0;if(drag){if(drag.id!==e.pointerId){cancel('multitouch');if(e.pointerType!=='touch'){e.preventDefault();e.stopImmediatePropagation();}}return;}
+    if(e.pointerType==='touch'&&e.isPrimary===false)return;
+    const target=e.target as Element;
+    if(target.closest?.('[data-annotation-edit-handle]'))return;
+    const annotation=target.closest?.('[data-annotation]');if(annotation&&mapInteractionRule(map.captureState().options.interaction,{kind:'annotation',layerId:annotation.getAttribute('data-annotation-layer')??undefined}).tracking)return;if(target!==root&&!target.closest?.('.nm-map-surface'))return;
     if(e.button!==undefined&&e.button!==0||e.pointerType==='touch'&&(options.touch===false||root.querySelector<HTMLElement>('.nm-map-surface')?.style.touchAction==='auto'))return;
-    const frame=map.getFrame(),p=pixel(e,frame),interaction=map.captureState().options.interaction;const found=p?queryInteractionItems(frame,p.x,p.y,{tolerance,maxItems:1},interaction,'tracking'):undefined,item=found?.status==='ok'?found.value.items[0]:undefined,point=item&&'point' in item?item.point:undefined;if(!point||point.count!==1||point.placement||layers&&!layers.has(point.layerId)||!mapInteractionRule(interaction,{kind:'point',layerId:point.layerId}).tracking)return;
-    e.stopImmediatePropagation();map.hideTooltip();drag={id:e.pointerId,point,frame,start:{x:e.clientX,y:e.clientY},viewId:point.viewId??'main',moved:false,proposal:undefined};
+    const frame=map.getFrame(),p=pixel(e,frame),interaction=map.captureState().options.interaction;const found=p?queryInteractionItems(frame,p.x,p.y,{tolerance,maxItems:1},interaction,'tracking'):undefined,item=found?.status==='ok'?found.value.items[0]:undefined;
+    if(!item||!('point' in item))return;
+    const {point}=item;if(point.count!==1||point.placement||layers&&!layers.has(point.layerId)||!mapInteractionRule(interaction,{kind:item.kind,layerId:point.layerId}).tracking)return;
+    if(e.pointerType==='touch')pointEditTouchStarts.add(event);else e.stopImmediatePropagation();
+    map.hideTooltip();drag={id:e.pointerId,point,frame,start:{x:e.clientX,y:e.clientY},viewId:point.viewId??'main',moved:false,proposal:undefined};
   });
   listen(window,'pointermove',event=>{
-    const e=event as PointerEvent,d=drag;if(!d||d.id!==e.pointerId)return;e.stopImmediatePropagation();if(map.getFrame()!==d.frame){cancel('frame-changed');return;}
+    const e=event as PointerEvent,d=drag;if(!d||d.id!==e.pointerId)return;if(e.pointerType!=='touch')e.stopImmediatePropagation();if(map.getFrame()!==d.frame){cancel('frame-changed');return;}
     if(!d.moved&&Math.hypot(e.clientX-d.start.x,e.clientY-d.start.y)<threshold)return;if(!d.moved){try{root.setPointerCapture?.(e.pointerId);}catch{}}d.moved=true;e.preventDefault();const value=proposal(d,e);if(!value||drag!==d)return;d.proposal=value;preview(d,value);
   });
   listen(window,'pointerup',event=>{
-    const e=event as PointerEvent,d=drag;if(!d||d.id!==e.pointerId)return;e.stopImmediatePropagation();if(map.getFrame()!==d.frame){cancel('frame-changed');return;}
+    const e=event as PointerEvent,d=drag;if(!d||d.id!==e.pointerId)return;if(e.pointerType!=='touch')e.stopImmediatePropagation();if(map.getFrame()!==d.frame){cancel('frame-changed');return;}
     if(d.moved){const value=proposal(d,e);if(drag!==d)return;d.proposal=value??d.proposal;suppressUntil=Date.now()+650;e.preventDefault();}drag=undefined;removeGhost();release(d);if(d.moved&&d.proposal)options.onCommit(d.proposal);
   });
-  listen(window,'pointercancel',event=>{if((event as PointerEvent).pointerId===drag?.id){event.stopImmediatePropagation();cancel();}});
-  listen(window,'blur',()=>cancel());
+  listen(window,'pointercancel',event=>{if((event as PointerEvent).pointerId===drag?.id){if((event as PointerEvent).pointerType!=='touch')event.stopImmediatePropagation();cancel();}});
+  listen(window,'blur',event=>{if(event.target===window)cancel();});
   listen(window,'keydown',event=>{if(drag&&(event as KeyboardEvent).key==='Escape'){event.preventDefault();event.stopImmediatePropagation();cancel();}});
-  listen(root,'lostpointercapture',event=>{if((event as PointerEvent).pointerId===drag?.id)cancel();});
+  listen(root,'lostpointercapture',event=>{
+    const id=(event as PointerEvent).pointerId;
+    // Touch transfers implicit capture from the marker to the editing surface.
+    if(event.target===root && id===drag?.id && !root.hasPointerCapture?.(id))cancel();
+  });
   listen(root,'click',event=>{if(map.getFrame().coordinateSpace!=='geographic')return;if(Date.now()<suppressUntil){event.preventDefault();event.stopImmediatePropagation();}});
   function destroy(){if(destroyed)return;destroyed=true;try{cancel('destroyed');}finally{removeGhost();for(const remove of listeners)remove();removeEvents();unwatch();editors.delete(map);}}
   removeEvents=map.subscribe(event=>{if(destroyed)return;if(drag&&event.frame!==drag.frame)cancel('frame-changed');if(event.frame.coordinateSpace!=='geographic')suppressUntil=0;},{types:['render','data']});

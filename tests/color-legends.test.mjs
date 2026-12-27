@@ -52,3 +52,21 @@ test('compact horizontal classes wrap without overlapping their labels or click 
 test('exceptionally large class legends require an explicit budget instead of adding automatic pages',()=>{
  const {map}=setup(),frame=map.getFrame(),classes=Array.from({length:101},(_,i)=>({from:i,to:i+1,color:'#1155aa'}));assert.equal(map.updateOptions({colorScale:{classes}}).status,'invalid');assert.equal(map.getFrame(),frame);unwrap(map.updateOptions({colorScale:{classes},colorLegend:{pageSize:20}}));assert.equal(unwrap(getColorLegends(map.getFrame(),map.captureState().options)).panels[0].pageCount,6);map.destroy();
 });
+
+test('class legend keeps words and numbers whole at narrow widths in both orientations',()=>{
+  const names=['Atlántico y Cantábrico','Mediterráneo','250.000 – 500.000','1.000.000 habitantes','Archipiélagos','Ciudades autónomas'];
+  const classes=names.map((name,i)=>({name,from:i,to:i+1,color:'#123456'}));
+  for(const orientation of ['horizontal','vertical']){
+    for(const width of [155,180,360]){
+      const options={data:measurements,colorScale:{classes},colorLegend:{width,fontSize:13,orientation,classToggle:'automatic'}};
+      const frame=unwrap(planWebMap(data,options));
+      const panel=unwrap(getColorLegends(frame,options)).panels[0];
+      assert.equal(panel.classRows.length,names.length);
+      for(const row of panel.classRows){
+        const lines=panel.texts.filter(t=>t.classIndex===row.index);
+        assert.equal(lines.map(t=>t.text).join(' '),names[row.index]);
+        for(const t of lines)assert(t.y>=row.y&&t.y<=row.y+row.height);
+      }
+    }
+  }
+});

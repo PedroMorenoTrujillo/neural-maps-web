@@ -1,3 +1,4 @@
+import {prepareGeoHeatmapLayer} from '@neural-maps/core';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseHTML} from 'linkedom';
@@ -38,6 +39,52 @@ test('hover/inactive scopes are selected by domain layer even when IDs and paths
  assert.equal(liveLeft.getAttribute('data-region-state'),'hover');assert.equal(liveLeft.getAttribute('stroke'),'#ff0000');assert.equal(liveRight.getAttribute('data-region-state'),'inactive');assert.equal(liveRight.getAttribute('opacity'),'0.4');assert.equal(feature.value,0);
  pointer(window,host.querySelector('.nm-map-surface'),'pointerleave');assert.equal(liveRight.getAttribute('opacity'),'0.9');assert.equal(liveLeft.getAttribute('opacity'),'0');map.destroy();
 });
+test('source hover and selection outlines keep their own paint and preserve source hit order',()=>{
+ const {host,map,window}=setup({areaLayers:[],appearance:{regions:{states:{hover:{stroke:'#aa5522',strokeWidth:2},selected:{stroke:'#224466',strokeWidth:3}}}}});
+ const first=host.querySelector('[data-feature="a"]'),second=host.querySelector('[data-feature="b"]');
+ const regions=[...host.querySelectorAll('[data-feature]')],hover='[data-map-hover-outline]',selected='[data-map-selected-outline]';
+ first.setAttribute('stroke-opacity','.7');
+ pointer(window,first,'pointermove',map.getFrame().baseFeatures[0].anchor);
+ map.select('b');
+ const hoverOutline=host.querySelector(hover),selectedOutline=host.querySelector(selected);
+ for(const [node,outline,stroke,width] of [[first,hoverOutline,'#aa5522','2'],[second,selectedOutline,'#224466','3']]){
+  assert.equal(outline.parentElement,node.parentElement);
+  assert.equal(outline.getAttribute('d'),node.getAttribute('d'));
+  assert.equal(outline.getAttribute('stroke'),stroke);
+  assert.equal(outline.getAttribute('stroke-width'),width);
+  assert.equal(outline.getAttribute('vector-effect'),'non-scaling-stroke');
+  assert.equal(outline.getAttribute('pointer-events'),'none');
+  assert.equal(node.getAttribute('stroke-opacity'),'0');
+ }
+ assert.deepEqual([...host.querySelectorAll('[data-feature]')],regions);
+ assert.equal(hoverOutline.getAttribute('stroke-opacity'),'.7');
+ pointer(window,host.querySelector('.nm-map-surface'),'pointerleave');
+ assert.equal(host.querySelector(hover),null);
+ assert.equal(first.getAttribute('stroke-opacity'),'.7');
+ assert(host.querySelector(selected));
+ map.select(null);
+ assert.equal(host.querySelector(selected),null);
+ assert.equal(second.getAttribute('stroke-opacity'),null);
+ map.destroy();
+});
+test('visible SDK region tooltips replace the native title while preserving the accessible name',()=>{
+ const {host,map,window}=setup({areaLayers:[]});
+ const node=host.querySelector('[data-feature="a"]'),title=node.querySelector('title'),name=title.textContent;
+ const hover=()=>pointer(window,node,'pointermove',map.getFrame().baseFeatures[0].anchor);
+ hover();
+ assert.equal(node.querySelector('title'),null);
+ assert.equal(node.getAttribute('aria-label'),name);
+ assert.match(node.getAttribute('aria-describedby'),/-tooltip$/);
+ assert.match(map.exportSvg(),/<title>Original a · 0<\/title>/);
+ pointer(window,host.querySelector('.nm-map-surface'),'pointerleave');
+ assert.equal(node.querySelector('title'),title);
+ assert.equal(node.getAttribute('aria-label'),null);
+ ok(map.updateOptions({tooltip:{enabled:false}}));
+ hover();
+ assert.equal(node.querySelector('title'),title);
+ assert.equal(node.getAttribute('aria-describedby'),null);
+ map.destroy();
+});
 test('invalid scoped updates are atomic and nested getters are never invoked',()=>{
  const {host,map}=setup(),frame=map.getFrame(),node=host.querySelector('[data-feature="a"]'),before=map.exportSvg();let getterCalls=0;const nested={};Object.defineProperty(nested,'a',{enumerable:true,get(){getterCalls++;throw Error('must not execute');}});
  const invalid=[{source:{regionStyles:nested}},{areaLayers:{left:{regions:{fill:'red'}}}},{areaLayers:{left:{regions:{states:{hover:{opacity:NaN}}}}}},{areaLayers:{left:{regionStyles:{'':{}}}}},{areaLayers:{left:{unknown:{}}}},{areaLayers:Object.fromEntries(Array.from({length:1025},(_,i)=>['layer-'+i,{}]))}];
@@ -68,3 +115,49 @@ test('semantic region classes resolve in state order and materialize in live and
  assert.equal(map.getData(),mapData);
  map.destroy();
 });
+
+
+for(const projection of ['equalEarth','mercator','orthographic']){
+ test('projected cell contours keep true boundaries for focus, hover, selection and export: '+projection,()=>{
+  const measurements=ok(prepareGeoHeatmapLayer([
+   {id:'edge',coordinate:[85,55],value:10},{id:'west',coordinate:[65,55],value:20}
+  ],{id:'heat',source,colSize:20,rowSize:12,affectsMapView:true}));
+  const {host,map,window}=setup({projection,areaLayers:[measurements],
+   appearance:{areaLayers:{heat:{regions:{states:{hover:{stroke:'#994411',strokeWidth:2},selected:{stroke:'#145566',strokeWidth:3,dash:[4,2]}}}}}}});
+  const get=()=>area(host,'heat','edge');
+  const feature=map.getFrame().areaLayers[0].features.find(f=>f.id==='edge');
+  const path=feature.boundaryPath??feature.path;
+  assert.ok(path);
+  if(projection==='orthographic')assert.match(feature.path,/A/);
+  const check=(outline,color,width)=>{
+   assert.ok(outline);
+   assert.equal(outline.getAttribute('d'),path);
+   assert.equal(outline.getAttribute('vector-effect'),'non-scaling-stroke');
+   assert.equal(outline.getAttribute('pointer-events'),'none');
+   assert.equal(outline.getAttribute('aria-hidden'),'true');
+   if(color)assert.equal(outline.getAttribute('stroke'),color);
+   assert.equal(outline.getAttribute('stroke-width'),width);
+  };
+  const emit=type=>get().dispatchEvent(new window.Event(type,{bubbles:true}));
+  emit('focusin');
+  check(host.querySelector('[data-map-shape-focus]'),null,'3');
+  check(host.querySelector('[data-map-hover-outline]'),'#994411','2');
+  emit('focusout');
+  assert.equal(host.querySelector('[data-map-shape-focus]'),null);
+  map.selectArea('heat','edge');
+  const selection=()=>host.querySelector('[data-map-selected-outline]');
+  check(selection(),'#145566','3');
+  assert.equal(selection().getAttribute('stroke-dasharray'),'4 2');
+  assert.equal(get().parentElement.lastElementChild,selection());
+  const exported=parseHTML(map.exportSvg()).document;
+  check(exported.querySelector('[data-static-area-outline]'),'#145566','3');
+  assert.equal(exported.querySelector('[data-map-shape-focus]'),null);
+  map.zoomBy(1.2);
+  assert.equal(host.querySelectorAll('[data-map-selected-outline]').length,1);
+  assert.equal(host.querySelector('[data-static-area-outline]'),null);
+  ok(map.updateOptions({appearance:{regions:{states:{selected:{strokeWidth:0}}}}}));
+  assert.equal(selection(),null);
+  assert.doesNotMatch(map.exportSvg(),/data-static-area-outline/);
+  map.destroy();
+ });
+}

@@ -1,9 +1,11 @@
+import {replaceMapContent} from './render-fragment.js';
 import {getVisiblePointAt, isPreparedPointImage} from '@neural-maps/core';
 import type {MapDrawTarget, MapFrame, MapStackEntry} from '@neural-maps/core';
 import {getMapLabels} from './labels.js';
 import {getFrameMapPatterns, serializePatternDefinitions} from './patterns.js';
 import {getPointImageGlyph} from './point-image-svg.js';
 import {resolvePointImage} from './point-image-resources.js';
+import {isOwnedSnapshot} from './snapshot.js';
 import {cameraMatrix, serializeMapSlot} from './svg.js';
 import type {MapOptions, MapSnapshot} from './types.js';
 import {mapSlotPixelTransform, mapTargetKey} from './view-registry.js';
@@ -25,16 +27,47 @@ export interface DataMotionBudget {count(primitives: number, characters?: number
 const identities = {source:'data-feature', area:'data-area', tile:'data-tile', point:'data-point', route:'data-route', markers:'data-marker', raster:'data-raster-tile', labels:'data-map-label'} as const;
 const collections = {area:'areaLayers', tile:'tileLayers', point:'pointLayers', route:'routeLayers', raster:'rasterLayers'} as const;
 const sourceInputs = ['data', 'colors', 'colorScale', 'colorDomain', 'colorRange', 'missingColor', 'regionVisibility'] as const;
-const appearanceInputs = ['appearance', 'theme', 'patterns', 'pointImages', 'layerOrder', 'pointRenderer'] as const;
+const appearanceInputs = ['appearance', 'theme', 'patterns', 'layerOrder'] as const;
 const internalLayer = {area:'data-area-layer', tile:'data-tile-layer', raster:'data-raster-layer'} as const;
 const nativeFamily = {area:'areas', tile:'tiles', point:'points', markers:'points', route:'routes', raster:'raster', source:'camera', labels:'labels'} as const;
 export const motionSvgNamespace = 'http://www.w3.org/2000/svg';
 export const motionBase = (target: MapDrawTarget) => target.kind === 'source' || target.kind === 'area' || target.kind === 'tile';
 
+/**
+ * Compare only accepted, immutable plain configuration snapshots. Frameworks
+ * routinely rebuild equal options while replacing data or layer definitions.
+ * Resource owners, prepared registries, callback identities and opaque objects
+ * retain their original identity contract. Excessive or cyclic comparisons
+ * conservatively snap rather than extending the animation's work budget.
+ */
+function sameMotionPresentation(previous: MapOptions, next: MapOptions): boolean {
+  if (previous === next) return true;
+  if (previous.pointImages !== next.pointImages || previous.pointRenderer !== next.pointRenderer) return false;
+  let fields = 16_384;
+  function equal(left: unknown, right: unknown, depth = 0): boolean {
+    if (left === right) return true;
+    if (depth >= 16 || !left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
+    if (!isOwnedSnapshot(left) || !isOwnedSnapshot(right)) return false;
+    if (Array.isArray(left) !== Array.isArray(right)) return false;
+    if (Array.isArray(left) && (!Array.isArray(right) || left.length !== right.length)) return false;
+
+    // Accepted snapshots have own data properties only; do not invoke getters.
+    const leftKeys = Object.keys(left);
+    if (leftKeys.length > fields || leftKeys.length !== Object.keys(right).length) return false;
+    fields -= leftKeys.length;
+    for (const key of leftKeys) {
+      const l = Object.getOwnPropertyDescriptor(left, key), r = Object.getOwnPropertyDescriptor(right, key);
+      if (!l || !r || !('value' in l) || !('value' in r) || !equal(l.value, r.value, depth + 1)) return false;
+    }
+    return true;
+  }
+  return appearanceInputs.every(key => equal(previous[key], next[key]));
+}
+
 export function sameMotionViews(previous: DataMotionScene, next: DataMotionScene): boolean {
   const a = previous.frame, b = next.frame;
   const sameView = (a: MapFrame, b: MapFrame) => a.width === b.width && a.height === b.height && a.projectionModel.key === b.projectionModel.key;
-  return sameView(a, b) && previous.images === next.images && appearanceInputs.every(key => previous.snapshot.options[key] === next.snapshot.options[key]) &&
+  return sameView(a, b) && previous.images === next.images && sameMotionPresentation(previous.snapshot.options, next.snapshot.options) &&
     a.insets.length === b.insets.length && a.insets.every((inset, index) => {
       const target = b.insets[index]!;
       return inset.id === target.id && inset.shape === target.shape && sameView(inset.frame, target.frame) &&
@@ -108,7 +141,7 @@ function reserve(frame: MapFrame, viewId: string, entry: MapStackEntry, budget: 
 function readDefinitions(document: Document, markup: string, budget: DataMotionBudget): Map<string, Element> {
   budget.count(0, markup.length);
   const holder = document.createElementNS(motionSvgNamespace, 'g');
-  holder.innerHTML = markup;
+  replaceMapContent(holder,markup);
   return new Map([...holder.firstElementChild?.children ?? []].map(element => [element.id, element]));
 }
 
@@ -121,7 +154,7 @@ export function readDataMotionGlyphs(document: Document, viewId: string, frame: 
   const markup = serializeMapSlot(frame, entry, options, snapshot.selectedId, true, snapshot.selectedArea, viewId, namespace, imageNamespace);
   budget.count(0, markup.length);
   const holder = document.createElementNS(motionSvgNamespace, 'g');
-  holder.innerHTML = markup;
+  replaceMapContent(holder,markup);
   const slot = holder.firstElementChild;
   if (!slot) return [];
   const layerKey = target.kind in internalLayer ? internalLayer[target.kind as keyof typeof internalLayer] : undefined;
@@ -131,6 +164,9 @@ export function readDataMotionGlyphs(document: Document, viewId: string, frame: 
   const patterns = serializePatternDefinitions(getFrameMapPatterns(frame), namespace);
   if (patterns.status === 'invalid') throw Error(patterns.diagnostic.message);
   const definitions = readDefinitions(document, patterns.value, budget);
+  if (target.kind === 'labels') {
+    for (const guide of layer.querySelectorAll('[data-map-label-guide]')) definitions.set(guide.id, guide);
+  }
   if (target.kind === 'point' && frame.pointLayers[index]!.hasImageSymbols) {
     const points = frame.pointLayers[index]!;
     for (let index = 0; index < points.drawCount; index++) {

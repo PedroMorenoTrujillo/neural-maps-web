@@ -18,7 +18,9 @@ export interface MapSurfacePlan {readonly views:readonly MapViewSurfacePlan[];re
 export function planMapSurfaces(frame:MapFrame,mode:'svg'|'canvas'|'webgl'|'auto'|undefined,threshold:number,rootRatio:number,boundaries?:ReadonlyMap<string,PointBatchBoundaries>):MapResult<MapSurfacePlan>{
  const views:MapViewSurfacePlan[]=[];let totalRuns=0,pointOutputs=0,bytes=0,largestGpuBitmap=0;
  const input=[{id:'main',frame,ratio:rootRatio},...frame.insets.map(view=>({id:view.id,frame:view.frame,ratio:rootRatio*(view.bounds.right-view.bounds.left)/view.frame.width}))];
- for(const view of input){const count=view.frame.pointLayers.reduce((n,layer)=>n+layer.drawCount,0),backend=mode==='webgl'?'webgl':mode==='canvas'||mode!=='svg'&&count>=threshold?'canvas':'svg',planned=compileMapSurfaceRuns(view.frame,backend,boundaries?.get(view.id));if(planned.status==='invalid')return planned;
+ for(const view of input){const count=view.frame.pointLayers.reduce((n,layer)=>n+layer.drawCount,0),sources=view.frame.pointLayers.reduce((n,layer)=>n+layer.totalCount,0),
+  automaticGpu=mode==='auto'&&count>=Math.max(10_000,threshold)&&sources>=50_000&&!view.frame.pointLayers.some(layer=>layer.hasImageSymbols),
+  backend=mode==='webgl'||automaticGpu?'webgl':mode==='canvas'||mode!=='svg'&&count>=threshold?'canvas':'svg',planned=compileMapSurfaceRuns(view.frame,backend,boundaries?.get(view.id));if(planned.status==='invalid')return planned;
   const ratio=Math.min(3,Number.isFinite(view.ratio)&&view.ratio>0?view.ratio:1,8192/Math.max(view.frame.width,view.frame.height),Math.sqrt(16_777_216/(view.frame.width*view.frame.height))),width=Math.max(1,Math.floor(view.frame.width*ratio)),height=Math.max(1,Math.floor(view.frame.height*ratio)),outputs=planned.value.filter(run=>run.kind==='points').length;
   totalRuns+=planned.value.length;pointOutputs+=outputs;bytes+=outputs*width*height*4;if(backend==='webgl'&&outputs)largestGpuBitmap=Math.max(largestGpuBitmap,width*height*4);
   if(totalRuns>64||pointOutputs>32)return {status:'invalid',diagnostic:{code:'MAP_COMPOSITOR_RUN_BUDGET',message:'The map and its insets exceed 64 runs or 32 point outputs.',path:'layerOrder'}};
@@ -28,4 +30,4 @@ export function planMapSurfaces(frame:MapFrame,mode:'svg'|'canvas'|'webgl'|'auto
  return {status:'ok',value:Object.freeze({views:Object.freeze(views),pointOutputs,runs:totalRuns,surfaceBytes:bytes,gpuScratchBytes:largestGpuBitmap})};
 }
 /** Presentation masks can change while the immutable geographic layout remains cached. */
-export function sameSourceVisibility(a:MapFrame,b:MapFrame):boolean{return a.baseFeatures===b.baseFeatures||a.baseFeatures.length===b.baseFeatures.length&&a.baseFeatures.every((feature,index)=>(feature.bounds===undefined)===(b.baseFeatures[index]!.bounds===undefined));}
+export function sameSourceVisibility(a:MapFrame,b:MapFrame):boolean{return a.baseFeatures===b.baseFeatures||a.baseFeatures.length===b.baseFeatures.length&&a.baseFeatures.every((feature,index)=>feature.classHidden===b.baseFeatures[index]!.classHidden&&(feature.bounds===undefined)===(b.baseFeatures[index]!.bounds===undefined));}

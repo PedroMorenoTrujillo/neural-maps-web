@@ -6,7 +6,9 @@ export type {MapNavigationButton,MapNavigationOptions,MapNavigationStyle,Resolve
 export type {MapEvent,MapEventType,MapEventDetail,MapEventSubscription,MapEventDiagnostic} from './events.js';
 export type * from './types.js';
 export type * from '@neural-maps/core';
-export {prepareCategoricalAreaLayer,getAreaLayerCategories,getAreaLayerCategoryIndex,preparePlanarHeatmapLayer} from '@neural-maps/core';
+export {prepareCategoricalAreaLayer,getAreaLayerCategories,getAreaLayerCategoryIndex,preparePlanarHeatmapLayer,prepareContourLayers} from '@neural-maps/core';
+export {createDistanceBands,geographicDistanceKm} from '@neural-maps/core';
+export {preparePointLayerFromTable,prepareLineLayerFromTable,prepareFlowLayerFromTable} from '@neural-maps/core';
 export {preparePointImage,isPreparedPointImage} from '@neural-maps/core';
 export {createPointImageResources,isPointImageResources} from './point-image-resources.js';
 export {getPointImageDefinitions,getPointImageGlyph} from './point-image-svg.js';
@@ -14,6 +16,10 @@ export type {PointImageDefinition,PointImageGlyph,PointImageGlyphInput} from './
 export type {PointImageResources,PointImageResourcesOptions,PointImageResourcesState,PointImageBinding,PointImageSource,PointImageStatus,PointImageResourceState,PointImageLoadOptions,PointImageDecoder,PointImageDecodeContext,DecodedPointImage} from './point-image-types.js';
 export {configureMapCache,releaseMapCaches,getMapCacheStats,getBaseMapFeature,getPreparedPoint,getVisiblePointIndex,preparePlanarMap,preparePlanarPaths,flattenSvgPath,importSvgMap,parseSvgTransform,prepareMapSeries,prepareProviderRasterLayer,getRasterProviderInfo,rasterProviderNames,sourceCoordinateToPixel,pixelToSourceCoordinate,projectedToPixel,pixelToProjected,pixelToLonLat,lonLatToPixel,normalizeMapRows,readMapTable,transformMapTable,exportSonificationWav,exportSonificationMidi,prepareSonificationTimeline,prepareMapAnchor,resolveMapAnchor,pointSymbols,pointSymbolVertices,pointSymbolPath,pointSymbolContains,createProjection,registerProjection,parseCsv,readMapCsv,prepareMap,prepareRasterLayer,prepareFlowLayer,rebindFlowLayer,prepareRegionBubbleLayer,prepareTileLayer,prepareAreaLayer,prepareGeoHeatmapLayer,preparePointLayer,preparePositionedPointLayer,patchPointLayer,prepareRouteLayer,joinMapData} from '@neural-maps/core';
 export {prepareAnnotationLayer,getMapAnnotations,readAnnotationsJson} from './annotations.js';
+export {createAnnotationEditor} from './annotation-editor.js';
+export {applyAnnotationEdit} from './annotation-edit.js';
+export type {AnnotationEditorOptions,MapAnnotationEditor} from './annotation-editor.js';
+export type {AnnotationEditReference,AnnotationEditTarget,AnnotationEditProposal} from './annotation-edit.js';
 export {createSonification,createSonificationComposition} from './sonification.js';
 export {prepareSonificationComposition} from '@neural-maps/core';
 export type {MapSonificationOptions,MapSonificationState,MapSonification,MapSonificationTrackOptions,MapSonificationComposition,MapSonificationCompositionOptions,SonificationSource,SonificationObservation,SonificationDiagnostic,SonificationEarcon} from './sonification.js';
@@ -30,10 +36,10 @@ export type {MapItemAppearance,MapItemLayerAppearance,MapItemPaint,MapItemPaintS
 
 
 
-export {readHtmlTable,readMapHtmlTable,loadMapData,createDataLoader} from './data.js';
-export type {HtmlTableOptions,MapHtmlTableOptions,MapDataBundle,MapDataBundleOptions} from './data.js';
+export {readHtmlTable,readMapHtmlTable,loadMapData,createDataLoader,createMapLayerDataLoader} from './data.js';
+export type {HtmlTableOptions,MapHtmlTableOptions,MapDataBundle,MapDataBundleOptions,MapLayerDataRefresh,MapLayerDataLoaderOptions} from './data.js';
 export {updateMapLayers} from './layer-updates.js';
-export type {MapLayerChange,MapLayerKind} from './layer-updates.js';
+export type {MapLayerChange,MapLayerKind,MapLayerUpdateOptions} from './layer-updates.js';
 
 export {planMapImageExport,exportMapImage,exportMapPdf} from './image-export.js';
 export type {MapImageExportOptions,MapImageExportPlan,MapPdfExportOptions} from './image-export.js';
@@ -53,6 +59,8 @@ export {buildMapDataTable,renderMapDataHtml,renderMapSpreadsheetXml,renderMapDat
 export type {MapDataExportSource,MapDataExportFormat,MapDataCell,MapDataColumn,MapDataTable,MapDataExportOptions,MapDataSerializationOptions,MapSpreadsheetOptions,MapDataJsonOptions,MapDataExportArtifact} from './data-export.js';
 export {createMapCatalogLoader} from './catalog.js';
 export type {MapCatalogLoader,MapCatalogLoaderOptions,MapCatalogLoadOptions,MapCatalogLoaderState} from './catalog.js';
+export {loadMapSource,loadMapSourceDocument} from './map-source.js';
+export type {MapSourceInput,MapSourceDocumentInput,MapSourceLoadOptions,MapSourceProgress,LoadedMapSourceDocument} from './map-source.js';
 
 export {prepareMapPatterns,isPreparedMapPatterns,resolveMapPattern,getPatternFill,getPatternDefinitions,serializePatternDefinitions,createMapCanvasPatterns,getFrameMapPatterns,getFramePattern,getFramePatternFill} from './patterns.js';
 export type * from './patterns.js';
@@ -68,7 +76,7 @@ export type * from './appearance.js';
 
 export type {MapExportLayerSettings} from './export-markers.js';
 export {createMapAccessibility} from './accessibility.js';
-export type {MapAccessibilityItemRef,MapAccessibilityKeyboard,MapAccessibilityAnnouncements,MapAccessibilityTableOptions,MapAccessibilityOptions,MapAccessibilityState,MapAccessibility} from './accessibility.js';
+export type {MapAccessibilityItemRef,MapAccessibilityKeyboard,MapAccessibilityAnnouncements,MapAccessibilityTableOptions,MapAccessibilityLayerOptions,MapAccessibilityOptions,MapAccessibilityState,MapAccessibility} from './accessibility.js';
 
 export {createMapSelection} from './selection.js';
 export type {MapSelectionRef,MapSelectionStyle,MapSelectionChange,MapSelectionOptions,MapSelectionEntry,MapSelectionState,MapSelection} from './selection.js';
@@ -78,6 +86,11 @@ export {createMapDataMotion} from './data-motion.js';
 export type {MapDataMotion,MapDataMotionOptions,MapDataMotionState,MapDataMotionReason} from './data-motion.js';
 export {renderHeatmapImage,sampleHeatmapPixel,encodeHeatmapImage,serializeHeatmapImage} from './heatmap-interpolation.js';
 export type {HeatmapImageOptions,ProjectedHeatmapImage,EncodedHeatmapImage} from './heatmap-interpolation.js';
+export {createContourFieldSampler,createContourFieldColorSampler} from '@neural-maps/core';
+export {renderContourFieldImage,sampleContourFieldPixel,encodeContourFieldImage,serializeContourFieldImage} from './contour-field-image.js';
+export {createContourFieldOverlay} from './contour-field-overlay.js';
+export type {ContourFieldOverlay,ContourFieldOverlayOptions,ContourFieldOverlayState} from './contour-field-overlay.js';
+export type {ContourFieldImageOptions,ProjectedContourFieldImage,EncodedContourFieldImage} from './contour-field-image.js';
 export {prepareMapData,isPreparedMapData,prepareHeatmapGrid,prepareHeatmapLayerGrid,exportHeatmapGridBuffers,createHeatmapSampler,sampleHeatmapGrid,createHeatmapColorSampler} from '@neural-maps/core';
 
 export {createWebglPointRenderer} from './webgl.js';

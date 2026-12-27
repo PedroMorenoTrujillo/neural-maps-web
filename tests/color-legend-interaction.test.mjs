@@ -68,3 +68,34 @@ test('explicit visibility changes, removed sources and replacement data clear st
 test('touch feedback and reduced-motion preferences do not introduce frame planning or stale dynamic exports',()=>{
  let renders=0;const {map,host,window}=mount({colorScale:{domain:[0,100]},onEvent:e=>{if(e.type==='render')renders++;}}),frame=map.getFrame(),root=host.querySelector('.nm-map-surface'),path=host.querySelector('[data-feature="zero"]');window.matchMedia=()=>({matches:true});event(window,path,'click',{pointerType:'touch'});const indicator=host.querySelector('[data-color-indicator]');assert(indicator);assert.equal(indicator.style.transition,'none');const before=renders;for(let i=0;i<50;i++)event(window,path,'focusin');assert.equal(map.getFrame(),frame);assert.equal(renders,before);event(window,root,'keydown',{key:'Escape'});assert.equal(indicator.style.display,'none');assert(!map.exportColorLegendSvg().includes('data-color-indicator'));map.destroy();
 });
+
+test('class filters keep neutral source polygons and original outlines without exposing hidden values',()=>{
+  const {host,map,window}=mount({regionVisibility:{hiddenIds:['edge']}});
+  const original=host.querySelector('[data-feature="zero"]');
+  const d=original.getAttribute('d'),stroke=original.getAttribute('stroke');
+  const toggle=()=>click(window,host.querySelector('button[data-color-class="0"]'));
+  toggle();
+  const context=host.querySelector('[data-region-context="zero"]');
+  assert.equal(context.getAttribute('pointer-events'),'none');
+  assert.equal(context.getAttribute('aria-hidden'),'true');
+  assert.equal(context.querySelector('title,[data-feature],[tabindex]'),null);
+  const outline=context.querySelector('path');
+  assert.equal(outline.getAttribute('d'),d);
+  assert.equal(outline.getAttribute('stroke'),stroke);
+  assert.notEqual(outline.getAttribute('fill'),classes[0].color);
+  assert.equal(host.querySelector('[data-region-context="edge"]'),null);
+  assert.equal(host.querySelector('[data-region-context="null"]'),null);
+  assert.match(map.exportSvg(),/data-region-context="zero"/);
+  ok(map.updateOptions({theme:'dark'}));
+  const night=host.querySelector('[data-region-context="zero"] path');
+  assert.notEqual(night.getAttribute('fill'),outline.getAttribute('fill'));
+  assert.notEqual(night.getAttribute('stroke'),stroke);
+  ok(map.updateOptions({regionVisibility:{hiddenIds:['zero']}}));
+  assert.equal(host.querySelector('[data-region-context="zero"]'),null);
+  assert(host.querySelector('[data-region-context="edge"]'));
+  ok(map.updateOptions({regionVisibility:{hiddenIds:['edge']}}));
+  toggle();
+  assert.equal(host.querySelector('[data-region-context]'),null);
+  assert.equal(host.querySelector('[data-feature="zero"]').getAttribute('fill'),classes[0].color);
+  map.destroy();
+});

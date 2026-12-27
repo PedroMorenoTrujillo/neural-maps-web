@@ -9,9 +9,11 @@ import {execFileSync} from 'node:child_process';
 import {deflateSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
 import {build} from 'esbuild';
+import {browserCoverage} from './browser-coverage.mjs';
 
 const {chromium}=await import(process.env.NEURAL_MAPS_PLAYWRIGHT_MODULE??'playwright-core');
 const root=fileURLToPath(new URL('../',import.meta.url));
+const coverage=browserCoverage(process.env.NEURAL_MAPS_V8_COVERAGE_DIRECTORY);
 const temp=await mkdtemp(join(tmpdir(),'neural-maps-export-browser-'));
 const reportPath=process.env.NEURAL_MAPS_EXPORT_BROWSER_REPORT??join(root,'artifacts','export-browser.json');
 const artifacts=process.env.NEURAL_MAPS_EXPORT_ARTIFACTS??temp;
@@ -164,7 +166,7 @@ try{
       resolveDir:root,
       sourcefile:'public-export-consumer.mjs',
     },
-    format:'esm',bundle:true,target:'es2022',outfile:output,
+    format:'esm',bundle:true,target:'es2022',outfile:output,...(coverage ? {external:coverage.external} : {}),
   });
   const sdkBytes=await readFile(output);
   tiles=createServer((request,response)=>{
@@ -181,7 +183,10 @@ try{
   server=createServer((request,response)=>{
     if(request.url==='/sdk.js')response.writeHead(200,{'Content-Type':'application/javascript'}).end(sdkBytes);
     else if(request.url==='/point.png')response.writeHead(200,{'Content-Type':'image/png'}).end(pointTile);
-    else response.writeHead(200,{'Content-Type':'text/html'}).end(html(tileOrigin));
+    else {
+      const markup=html(tileOrigin);
+      response.writeHead(200,{'Content-Type':'text/html'}).end(coverage?.document(markup)??markup);
+    }
   });
   const origin=await listen(server);
   browser=await chromium.launch({
@@ -195,6 +200,7 @@ try{
     const url=request.url();
     if(/^https?:/.test(url)&&!url.startsWith(origin+'/')&&!url.startsWith(tileOrigin+'/'))externalRequests.push(url);
   });
+  await coverage?.start(page,origin);
   await page.goto(origin);
   await page.waitForFunction(()=>window.ready);
   await page.waitForFunction(()=>fixture.loaded.size>0);
@@ -440,6 +446,8 @@ try{
   assert.equal(await page.locator('.nm-map,iframe').count(),0);
   assert.deepEqual(pageErrors,[]);
   assert.deepEqual(externalRequests,[]);
+  await coverage?.stop(page);
+  await coverage?.write();
   const report={
     schema:'neural-maps-export-browser/1',browser:browser.version(),sdkSha256:createHash('sha256').update(sdkBytes).digest('hex'),
     results,pageErrors,externalRequests,

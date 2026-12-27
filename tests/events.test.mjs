@@ -27,7 +27,7 @@ test('reentrant changes dispatch after complete transactions and keep the latest
 test('subscription removal, listener errors and map destruction are isolated',()=>{
  const diagnostics=[],{map}=mount({onEventError:diagnostic=>diagnostics.push(diagnostic)}),events=[];
  const stop=map.subscribe(()=>{throw Error('listener failure');},{types:['selection']});map.subscribe(event=>events.push(event));map.select('original');assert.equal(diagnostics.length,1);assert.equal(diagnostics[0].code,'EVENT_LISTENER_FAILED');assert.equal(events.at(-1).type,'selection');stop();map.select(null);assert.equal(diagnostics.length,1);
- map.destroy();assert.equal(events.at(-1).type,'destroy');const before=events.length;map.destroy();map.select('original');map.subscribe(()=>assert.fail('destroyed subscription'));assert.equal(events.length,before);
+ map.destroy();assert.equal(events.at(-1).type,'destroy');const before=events.length;map.destroy();map.select('original');const unsubscribeDestroyed=map.subscribe(()=>assert.fail('destroyed subscription'));unsubscribeDestroyed();unsubscribeDestroyed();assert.equal(events.length,before);
 });
 test('destroy requested from a subscriber is delivered once and releases subscriptions',()=>{
  const {map}=mount(),events=[];map.subscribe(event=>{events.push(event.type);if(event.type==='selection')map.destroy();});map.select('original');assert.equal(events.filter(type=>type==='destroy').length,1);assert.equal(map.isDestroyed(),true);
@@ -42,9 +42,40 @@ test('pointer events carry map pixels and geographic/projected coordinates witho
  document.querySelector('.nm-map-surface').dispatchEvent(new window.Event('pointerleave',{bubbles:true}));assert.equal(events.at(-1).action,'leave');assert.equal(events.at(-1).coordinate,undefined);map.destroy();
 });
 test('resize reports prior and committed dimensions; hidden layers retain original records',()=>{
- let resize;const layer=preparePointLayer([{id:'p',coordinate:[5,5],value:0}],{id:'cities'}).value;
- const {map,document}=mount({pointLayers:[layer]},window=>{window.ResizeObserver=class{constructor(callback){resize=callback;}observe(){}disconnect(){}};});const events=[];map.subscribe(event=>events.push(event),{types:['resize','visibility']});
- const host=document.getElementById('map');Object.defineProperty(host,'clientWidth',{value:450,configurable:true});resize();assert.equal(events[0].type,'resize');assert.equal(events[0].previous.width,800);assert.equal(events[0].size.width,450);map.setLayerVisibility('cities',false);assert.equal(events.at(-1).type,'visibility');assert.deepEqual(events.at(-1).hiddenLayers,['cities']);assert.equal(map.captureState().options.pointLayers[0].points[0].value,0);map.destroy();
+ let resize;
+ const scheduled=new Map();
+ let nextFrame=0;
+ const layer=preparePointLayer([{id:'p',coordinate:[5,5],value:0}],{id:'cities'}).value;
+ const {map,document}=mount({pointLayers:[layer]},window=>{
+   window.ResizeObserver=class{constructor(callback){resize=callback;}observe(){}disconnect(){}};
+   window.requestAnimationFrame=callback=>{scheduled.set(++nextFrame,callback);return nextFrame;};
+   window.cancelAnimationFrame=id=>scheduled.delete(id);
+ });
+ const events=[];
+ map.subscribe(event=>events.push(event),{types:['resize','visibility']});
+ const host=document.getElementById('map');
+ resize();
+ assert.equal(scheduled.size,0);
+ Object.defineProperty(host,'clientWidth',{value:450,configurable:true});
+ resize();
+ resize();
+ assert.equal(scheduled.size,1);
+ assert.deepEqual(events,[]);
+ const [id,render]=scheduled.entries().next().value;
+ scheduled.delete(id);
+ render();
+ assert.equal(events[0].type,'resize');
+ assert.equal(events[0].previous.width,800);
+ assert.equal(events[0].size.width,450);
+ map.setLayerVisibility('cities',false);
+ assert.equal(events.at(-1).type,'visibility');
+ assert.deepEqual(events.at(-1).hiddenLayers,['cities']);
+ assert.equal(map.captureState().options.pointLayers[0].points[0].value,0);
+ Object.defineProperty(host,'clientWidth',{value:470,configurable:true});
+ resize();
+ assert.equal(scheduled.size,1);
+ map.destroy();
+ assert.equal(scheduled.size,0);
 });
 
 test('pointer coordinates round-trip through the owning inset and preserve planar units',()=>{

@@ -17,6 +17,23 @@ test('controlled inset proposals, compatible option updates and snapshots preser
  const proposals=[],controlled=setup({insets:[{...inset,camera:{zoom:1,panX:0,panY:0}}],onInsetCameraChange:(id,camera)=>proposals.push({id,camera})});controlled.map.zoomBy(2,'islands');assert.equal(controlled.map.getFrame().insets[0].frame.camera.zoom,1);assert.equal(proposals[0].id,'islands');assert.equal(proposals[0].camera.zoom,2);controlled.map.destroy();
  const {map}=setup();map.zoomBy(3,'islands');unwrap(map.updateOptions({showLabels:true}));assert.equal(map.getFrame().insets[0].frame.camera.zoom,3);const snapshot=map.captureState();map.resetView('islands');unwrap(map.restoreState(snapshot));assert.equal(map.getFrame().insets[0].frame.camera.zoom,3);map.zoomBy(2,'islands');assert.equal(map.getFrame().insets[0].frame.camera.zoom,6);const root=map.getFrame().camera;map.focus('island');assert.equal(map.getFrame().camera,root);unwrap(map.setInsetView('islands',[48,0],4));assert.equal(map.getFrame().insets[0].frame.camera.zoom,4);map.destroy();
 });
+test('a main reset restores independently zoomed insets and an inset reset leaves main framing alone',()=>{
+  const {map}=setup();
+  const initial=map.getFrame();
+  const main={zoom:2,panX:35,panY:-24};
+  const detail={zoom:3,panX:-16,panY:7};
+  try{
+    unwrap(map.setCamera(main));
+    unwrap(map.setInsetCamera('islands',detail));
+    map.resetView('islands');
+    assert.deepEqual(map.getFrame().camera,main);
+    assert.deepEqual(map.getFrame().insets[0].frame.camera,initial.insets[0].frame.camera);
+    unwrap(map.setInsetCamera('islands',detail));
+    map.resetView();
+    assert.deepEqual(map.getFrame().camera,initial.camera);
+    assert.deepEqual(map.getFrame().insets[0].frame.camera,initial.insets[0].frame.camera);
+  }finally{map.destroy();}
+});
 test('point and area events carry original IDs and inset context, and CSV has originals once',()=>{
  const points=unwrap(preparePointLayer([{id:'root-point',coordinate:[0,0]},{id:'island-point',coordinate:[48,0]}],{id:'points'})),areas=unwrap(prepareAreaLayer(data,{id:'areas',data:[{featureId:'main',value:1},{featureId:'island',value:0}]}));let point,area;const {host,map,window}=setup({pointLayers:[points],areaLayers:[areas],onPointSelect:p=>point=p,onAreaSelect:a=>area=a}),child=host.querySelector('[data-map-inset]');child.querySelector('[data-point]').dispatchEvent(new window.Event('click',{bubbles:true}));assert.equal(point.id,'island-point');assert.equal(point.viewId,'islands');child.querySelector('[data-area]').dispatchEvent(new window.Event('click',{bubbles:true}));assert.equal(area.feature.id,'island');assert.equal(area.viewId,'islands');assert.equal(map.exportPointsCsv().split('\r\n').length,3);assert.equal(map.exportAreasCsv().split('\r\n').length,3);map.destroy();
 });

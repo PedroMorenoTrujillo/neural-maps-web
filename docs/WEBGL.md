@@ -1,6 +1,6 @@
 # Optional WebGL2 point renderer
 
-`pointRenderer: 'webgl'` selects an optional WebGL2 backend in `createMap`. Automatic selection continues to use the existing SVG/Canvas2D policy; GPU selection is explicit until real browser/GPU validation is complete. The high-level map owns one shared private GPU scratch. Each completed batch is copied immediately into a separate Canvas2D output; views/batches independently fall back to Canvas2D, then bounded SVG. Accepted outputs stay immutable during candidate preparation. Geographic data, original IDs and CPU picking do not depend on the drawing backend.
+`pointRenderer: 'webgl'` requests a WebGL2 backend in `createMap`. The opt-in `auto` mode chooses WebGL2 for a view with at least 50,000 source points and at least 10,000 glyphs to draw, provided the view has no image symbols and meets the configured Canvas threshold. Smaller visible scenes use SVG or Canvas2D. Omitting the option retains the SVG/Canvas2D policy. The high-level map owns one shared private GPU scratch. Each completed batch is copied into a separate Canvas2D output. Views and batches independently fall back to Canvas2D and bounded SVG. Geographic data, original IDs and CPU picking do not depend on the drawing backend.
 
 ```ts
 const result = createMap(host, preparedMap, {
@@ -12,7 +12,7 @@ const result = createMap(host, preparedMap, {
 });
 ```
 
-The actual view backend is exposed on `.nm-map-surface` / `[data-map-inset]` as `data-point-renderer="webgl|canvas|svg|mixed"`; fallback adds `data-point-renderer-fallback` with its diagnostic code. The observer runs after painting, deduplicates an unchanged diagnostic per view, catches observer exceptions, and does not run after destruction. Recovery clears the fallback attribute. No GPU is requested for `auto`, `canvas` or `svg`.
+The actual view backend is exposed on `.nm-map-surface` / `[data-map-inset]` as `data-point-renderer="webgl|canvas|svg|mixed"`. Fallback adds `data-point-renderer-fallback` with its diagnostic code. The observer runs after painting, deduplicates an unchanged diagnostic per view, catches observer exceptions, and stops on destruction. Recovery clears the fallback attribute. Explicit `canvas` and `svg` never request a GPU context.
 
 The lower-level owner is also exported for integrations that manage their own surfaces and budgets:
 

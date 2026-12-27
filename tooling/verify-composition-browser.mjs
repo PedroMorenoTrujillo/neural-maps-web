@@ -4,16 +4,18 @@ import {build} from 'esbuild';
 import {createServer} from 'node:http';
 import {writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
+import {browserCoverage} from './browser-coverage.mjs';
 
 const {chromium}=await import(process.env.NEURAL_MAPS_PLAYWRIGHT_MODULE??'playwright-core');
 const root=fileURLToPath(new URL('../',import.meta.url));
+const coverage=browserCoverage(process.env.NEURAL_MAPS_V8_COVERAGE_DIRECTORY);
 const sdk=(await build({absWorkingDir:root,stdin:{resolveDir:root,contents:`
 export {createMap} from '@neural-maps/web/map';
 export {createNeuralChartsComposition} from '@neural-maps/web/composition';
 export {prepareAnnotationLayer,exportMapImage} from '@neural-maps/web';
 export {prepareMap,preparePointLayer,sourceCoordinateToPixel} from '@neural-maps/core';
 export {createChart} from '@neural-charts/web';
-`},bundle:true,format:'esm',target:'es2022',write:false})).outputFiles[0].contents;
+`},bundle:true,format:'esm',target:'es2022',write:false,...(coverage ? {external:coverage.external} : {})})).outputFiles[0].contents;
 const html=`<!doctype html><html lang="en"><meta charset="utf-8"><title>Composition fixture</title><div id="host" style="width:800px"></div>
 <script type="module">
 import * as sdk from './sdk.js';
@@ -102,7 +104,7 @@ window.ready=true;
 const server=createServer((request,response)=>{
  if(request.url==='/'){
    response.writeHead(200,{'content-type':'text/html; charset=utf-8'});
-   response.end(html);
+   response.end(coverage?.document(html) ?? html);
  }else if(request.url==='/sdk.js'){
    response.writeHead(200,{'content-type':'text/javascript'});
    response.end(sdk);
@@ -119,6 +121,7 @@ try{
  page.setDefaultTimeout(6000);
  page.on('pageerror',error=>report.errors.push(error.message));
  page.on('request',request=>{if(!request.url().startsWith(origin+'/')&&/^https?:/.test(request.url()))report.external.push(request.url());});
+ await coverage?.start(page,origin);
  await page.goto(origin);
  await page.waitForFunction(()=>window.ready);
  const item=id=>page.locator('[data-map-composition="'+id+'"]');
@@ -259,6 +262,8 @@ try{
  assert.equal(await page.locator('#host .nm-map').count(),0);
  assert.deepEqual(report.errors,[]);
  assert.deepEqual(report.external,[]);
+ await coverage?.stop(page);
+ await coverage?.write();
  const result=JSON.stringify(report,null,2)+'\n';
  if(process.env.NEURAL_MAPS_COMPOSITION_BROWSER_REPORT)await writeFile(process.env.NEURAL_MAPS_COMPOSITION_BROWSER_REPORT,result);
  process.stdout.write(result);

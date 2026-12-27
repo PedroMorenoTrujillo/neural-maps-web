@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {prepareMap,preparePointLayer,planMap,getMapPoint,pointSymbols,pointSymbolVertices,visitPointLayer} from '@neural-maps/core';
-import {createWebglPointRenderer} from '../dist/webgl.js';
+import {createManagedWebglPointRenderer,createWebglPointRenderer} from '../dist/webgl.js';
 import {planMapPatterns} from '../dist/patterns.js';
 const ok=r=>{assert.equal(r.status,'ok',r.diagnostic?.message);return r.value;};
 const source={title:'Empty geography',url:'https://example.org',license:'Test',version:'1',attribution:'Test'};
@@ -24,6 +24,26 @@ function mockGpu(options={}){
 class Surface extends EventTarget {constructor(gl){super();this.gl=gl;this.width=0;this.height=0;this.contextCalls=[];}getContext(kind,options){this.contextCalls.push({kind,options});if(this.throwContext)throw Error('Context unavailable');return this.gl;}}
 const point=(id='a',extra={})=>({id,coordinate:[0,0],...extra});
 
+test('steady WebGL draws avoid synchronous error queries and validate new allocations',()=>{
+ const gl=mockGpu(),canvas=new Surface(gl),owner=ok(createManagedWebglPointRenderer(canvas,{}));
+ const getError=gl.getError;
+ let checks=0;
+ gl.getError=()=>{checks++;return getError();};
+ const small=frame([point()]).frame;
+ assert(owner.paint(small));
+ assert(owner.paint(small));
+ assert.equal(checks,1);
+ assert(owner.paint(small,2));
+ assert.equal(checks,2);
+ const large=frame(Array.from({length:300},(_,i)=>point(String(i)))).frame;
+ gl.error=1285; // OUT_OF_MEMORY
+ assert.equal(owner.paint(large,2),false);
+ assert.equal(owner.getState().lastDiagnostic.code,'WEBGL_DRAW_FAILED');
+ assert(owner.paint(large,2));
+ assert.equal(checks,4);
+ assert.equal(owner.getState().drawCount,300);
+ owner.dispose();
+});
 test('capability failures are explicit and never request a2D context or leave partial shader/program resources',()=>{
  const missing=new Surface(null);assert.equal(createWebglPointRenderer(missing).diagnostic.code,'WEBGL2_UNAVAILABLE');assert.deepEqual(missing.contextCalls.map(c=>c.kind),['webgl2']);const throws=new Surface(null);throws.throwContext=true;assert.equal(createWebglPointRenderer(throws).diagnostic.code,'WEBGL2_UNAVAILABLE');
  for(const [settings,code] of [[{noHighp:true},'WEBGL_CAPABILITY_UNSUPPORTED'],[{maxAttributes:3},'WEBGL_CAPABILITY_UNSUPPORTED'],[{shaderFail:'vertex'},'WEBGL_SHADER_COMPILE_FAILED'],[{shaderFail:'fragment'},'WEBGL_SHADER_COMPILE_FAILED'],[{linkFail:true},'WEBGL_PROGRAM_LINK_FAILED'],[{vaoFail:true},'WEBGL_BUFFER_ALLOCATION_FAILED'],[{bufferFail:true},'WEBGL_BUFFER_ALLOCATION_FAILED'],[{uniformFail:true},'WEBGL_SHADER_UNIFORMS_MISSING']]){const gl=mockGpu(settings),canvas=new Surface(gl);assert.equal(createWebglPointRenderer(canvas).diagnostic.code,code);assert.equal(gl.calls.deletedShaders.length,gl.calls.shaders.length);assert.equal(gl.calls.deletedPrograms.length,gl.calls.programs.length);assert.equal(gl.calls.deletedBuffers.length,gl.calls.buffers.length);assert.equal(gl.calls.deletedVaos.length,gl.calls.vaos.length);}

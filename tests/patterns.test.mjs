@@ -98,3 +98,23 @@ test('unsupported Canvas pattern transforms fall back to complete SVG patterns i
 test('cluster pattern callbacks receive aggregate identity while every original record stays available',()=>{
  const source=unwrap(preparePointLayer([{id:'zero',coordinate:[0,0],value:0},{id:'null',coordinate:[0,0],value:null},{id:'two',coordinate:[0,0],value:2}],{id:'dense',cluster:{enabled:true,minPoints:2,cellSize:128}})),seen=[],options={pointLayers:[source],patterns:{definitions,resolve:context=>{if(context.kind==='cluster')seen.push(context);return context.kind==='cluster'?'cross':undefined;}}},frame=unwrap(planWebMap(geography,options));assert.equal(seen.length,1);assert.equal(seen[0].kind,'cluster');assert.equal(seen[0].layerId,'dense');assert(seen[0].id.startsWith('cluster:'));assert.equal(seen[0].value,2);assert.equal(seen[0].name,'3 puntos');const cluster=frame.pointLayers[0].points[0];assert.deepEqual(cluster.memberIds,['zero','null','two']);const exported=serializeMapSvg(frame,options),{document}=parseHTML(exported);validReferences(document);assert(document.querySelector('[data-point] circle').getAttribute('fill').startsWith('url(#'));assert.equal(seen.length,1);assert.deepEqual(source.points.map(point=>point.value),[0,null,2]);
 });
+
+test('image pixels are bounded, share the SVG and canvas primitives, and invalidate cached input',()=>{
+  const image={width:3,height:2,pixels:['#114477','#114477',null,'#ff9944','#001122','#001122']};
+  const input={definitions:[{id:'mosaic',kind:'image',size:12,image}],assignments:[{patternId:'mosaic',kind:'region',id:'original'}]};
+  const prepared=unwrap(prepareMapPatterns(input));
+  assert.equal(unwrap(getPatternDefinitions(prepared,'sample'))[0].primitives.length,3);
+  assert.match(unwrap(serializePatternDefinitions(prepared,'sample')),/#ff9944/);
+  const mock=fakeCanvas(),owner=unwrap(createMapCanvasPatterns(prepared,mock.context,mock.factory));
+  assert.equal(unwrap(owner.fill(item(),'#ffffff')),mock.patterns[0]);
+  assert.ok(mock.surfaces[0].operations.some(row=>row[0]==='rect'&&row.at(-1)==='#ff9944'));
+  owner.destroy();
+  image.pixels[3]='#abcdef';
+  const after=unwrap(prepareMapPatterns(input));
+  assert.notEqual(after,prepared);
+  assert.match(unwrap(serializePatternDefinitions(after,'sample')),/#abcdef/);
+  image.pixels[3]='url(https://example.test/)';
+  assert.equal(prepareMapPatterns(input).status,'invalid');
+  image.pixels.pop();
+  assert.equal(prepareMapPatterns(input).status,'invalid');
+});

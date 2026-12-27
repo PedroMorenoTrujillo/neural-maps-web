@@ -1,3 +1,9 @@
+# Test data
+
+Tests and benchmarks use [world-atlas 2.0.2](https://github.com/topojson/world-atlas/tree/v2.0.2) as a development dependency. Made with Natural Earth (public domain). No dataset is distributed with this repository or runtime.
+
+## world-atlas (ISC)
+
 Copyright 2013-2019 Michael Bostock
 
 Permission to use, copy, modify, and/or distribute this software for any purpose

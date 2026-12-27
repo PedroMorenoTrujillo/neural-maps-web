@@ -91,3 +91,40 @@ test('implicit child capture transfer keeps drag and pinch continuous',()=>{
   assert.equal(s.cameras.length,1);assert(s.map.getFrame().camera.panX!==0);assert.equal(s.map.getFrame().camera.zoom,pinch?2:1);assert.equal(s.captured.size,0);s.map.destroy();
  }
 });
+
+test('drag preview and final camera stop at projected edges on both axes at every zoom',()=>{
+  for(const kind of ['mouse','touch'])for(const zoom of [.5,1,64]){
+    const s=setup();
+    s.map.setCamera({panX:0,panY:0,zoom});
+    for(const sign of [1,-1]){
+      let last;
+      for(let i=0;i<3;i++){
+        s.pointer('pointerdown',1,180,120,{kind});
+        s.pointer('pointermove',1,sign*1e6,sign*1e6,{kind});
+        const preview=s.surface.querySelector('[data-map-geometry]').style.transform;
+        assert(!preview?.includes('2000000'));
+        s.pointer('pointerup',1,sign*1e6,sign*1e6,{kind});
+        const frame=s.map.getFrame(),bounds=frame.features[0].bounds;
+        assert(bounds.right>0&&bounds.left<frame.width&&bounds.top<frame.height&&bounds.bottom>0);
+        if(last)assert.deepEqual(frame.camera,last);
+        last=frame.camera;
+      }
+    }
+    s.map.resetView();
+    assert.deepEqual(s.map.getFrame().camera,{panX:0,panY:0,zoom:1});
+    s.map.destroy();
+  }
+});
+
+test('free pan is opt-in and explicit camera positioning stays available',()=>{
+  const s=setup({navigation:{panBounds:'none'}});
+  s.pointer('pointerdown',1,160,120);
+  s.pointer('pointermove',1,2160,2120);
+  s.pointer('pointerup',1,2160,2120);
+  close(s.map.getFrame().camera.panX,4000);
+  assert.equal(s.map.updateOptions({navigation:{panBounds:'wrong'}}).status,'invalid');
+  s.map.updateOptions({navigation:{panBounds:'map'}});
+  s.map.setCamera({zoom:1,panX:3000,panY:3000});
+  close(s.map.getFrame().camera.panX,3000);
+  s.map.destroy();
+});

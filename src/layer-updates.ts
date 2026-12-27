@@ -1,6 +1,6 @@
 import {patchPointLayer,rebindFlowLayer} from '@neural-maps/core';
 import type {
-  MapFrame,MapResult,PointPatch,PreparedAreaLayer,PreparedPointLayer,
+  MapDatum,MapFrame,MapResult,PointPatch,PreparedAreaLayer,PreparedPointLayer,
   PreparedRasterLayer,PreparedRouteLayer,PreparedTileLayer,
 } from '@neural-maps/core';
 import type {MapController,MapOptions} from './types.js';
@@ -18,6 +18,8 @@ export type MapLayerChange=SetLayer
   | Readonly<{action:'remove';id:string}>
   | Readonly<{action:'visibility';id:string;visible:boolean}>
   | Readonly<{action:'patchPoints';id:string;changes:readonly PointPatch[]}>;
+
+export interface MapLayerUpdateOptions {readonly data?:readonly MapDatum[];}
 
 const kinds=['area','point','raster','route','tile'] as const;
 const properties={area:'areaLayers',point:'pointLayers',raster:'rasterLayers',route:'routeLayers',tile:'tileLayers'} as const;
@@ -52,10 +54,13 @@ function set(state:State,change:SetLayer,identity:string){
 }
 
 /** Apply a batch by original layer ID through one accepted map transaction. */
-export function updateMapLayers(map:MapController,changes:readonly MapLayerChange[]):MapResult<MapFrame>{
+export function updateMapLayers(map:MapController,changes:readonly MapLayerChange[],measurements:MapLayerUpdateOptions={}):MapResult<MapFrame>{
   if(map.isDestroyed())return invalid('Map was destroyed.');
   if(!Array.isArray(changes)||changes.length>4096)return invalid('Expected up to 4096 layer changes.');
-  if(!changes.length)return {status:'ok',value:map.getFrame()};
+  const settings=record(measurements);
+  if(!settings||Object.keys(settings).some(key=>key!=='data')||settings.data!==undefined&&!Array.isArray(settings.data))
+    return invalid('Expected an optional array of measurements.','measurements');
+  if(!changes.length)return settings.data===undefined?{status:'ok',value:map.getFrame()}:map.updateOptions({data:measurements.data});
   const previous=map.captureState().options;
   const layerMap=<K extends MapLayerKind>(layers:readonly LayerTypes[K][]|undefined)=>new Map(
     layers?.map(layer=>[layer.id,layer]),
@@ -138,6 +143,7 @@ export function updateMapLayers(map:MapController,changes:readonly MapLayerChang
     }
   }
   const options:Record<string,unknown>={};
+  if(settings.data!==undefined)options.data=settings.data;
   for(const kind of dirty)options[properties[kind]]=[...state[kind].values()];
   const priorHidden=previous.hiddenLayers??[];
   if(hidden.size!==priorHidden.length||priorHidden.some(identity=>!hidden.has(identity)))options.hiddenLayers=[...hidden];
@@ -149,6 +155,9 @@ export function updateMapLayers(map:MapController,changes:readonly MapLayerChang
       ...previous.hiddenColorClasses,
       layers:Object.fromEntries(Object.entries(previous.hiddenColorClasses.layers).filter(([identity])=>!removed.has(identity))),
     };
+    if(previous.colorAxes)options.colorAxes=previous.colorAxes
+      .map(axis=>({...axis,layers:axis.layers.filter(id=>ownership.has(id))}))
+      .filter(axis=>axis.regions||axis.layers.length>0);
   }
   return Object.keys(options).length?map.updateOptions(options as MapOptions):{status:'ok',value:map.getFrame()};
 }

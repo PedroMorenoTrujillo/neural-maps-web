@@ -9,7 +9,7 @@ import {updateMapLayers} from '@neural-maps/web/data';
 const animation = createMapDataMotion(map, {
   layers: ['ports', 'connections'],
   duration: 260,
-  easing: 'easeInOut',
+  easing: 'linear',
   reducedMotion: 'respect',
 });
 if (animation.status === 'invalid') throw new Error(animation.diagnostic.message);
@@ -27,6 +27,8 @@ if (update.status === 'invalid') throw new Error(update.diagnostic.message);
 The accepted frame takes effect immediately for selection, tooltips, legends and export. Transient visuals have no interaction or accessibility identity. A new compatible update starts at the last painted pose. Picking a committed item ends the transition so its accepted interaction state appears immediately. Invalid data transactions preserve both the accepted scene and its current animation.
 
 Omit `layers` to include source regions, markers and all compatible layers. For a bitmap point surface, the animation temporarily draws its complete owning layer batch so unaffected points stay visible. Combined work across previous and current views is bounded by `maxPrimitives`, `maxCharacters` and `maxFrames`. Source replacement, changes in projection or view dimensions, and budget exhaustion apply the accepted scene immediately. `getState()` and `onState` report the outcome.
+
+Frameworks may reconstruct equivalent appearance, theme, pattern configuration and layer-order objects while updating data or routes. Such equal accepted plain configuration values remain compatible, including when record property order differs. Array order still matters, as do function references, prepared pattern registry identity and point-image resource owner identity. Actual presentation changes apply the accepted scene immediately. Comparison first checks identity, then compares only accepted presentation snapshots within a fixed field/depth budget; exceeding that budget also applies the accepted scene immediately. Reusing unchanged options or updating only the affected layer remains the lowest-cost approach.
 
 The owner respects `prefers-reduced-motion` by default and responds to preference changes. Set `duration: 0` or `reducedMotion: 'always'` for immediate rendering. `cancel()` shows the accepted frame immediately. Destroying the map releases the animation owner, or call the owner's `destroy()` independently.
 

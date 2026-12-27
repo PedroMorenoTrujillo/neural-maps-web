@@ -1,3 +1,4 @@
+import {stylePriority} from './style-priority.js';
 import {getMapView} from '@neural-maps/core';
 import type {MapDiagnostic, MapResult, MapStackEntry} from '@neural-maps/core';
 import {resolveMapMotionEasing} from './motion.js';
@@ -146,7 +147,7 @@ export function createMapDataMotion(map: MapController, input: MapDataMotionOpti
   } catch (error) {return invalid(error instanceof Error ? error.message : 'Invalid motion options.');}
 
   const duration = options.duration ?? 260, primitiveLimit = options.maxPrimitives ?? 2400, characterLimit = options.maxCharacters ?? 1_500_000;
-  const frameLimit = options.maxFrames ?? 1200, preference = options.reducedMotion ?? 'respect', easing = resolveMapMotionEasing(options.easing ?? 'easeInOut');
+  const frameLimit = options.maxFrames ?? 1200, preference = options.reducedMotion ?? 'respect', easing = resolveMapMotionEasing(options.easing ?? 'linear');
   if (!Number.isFinite(duration) || duration < 0 || duration > 10_000 || !easing ||
       !Number.isInteger(primitiveLimit) || primitiveLimit < 1 || primitiveLimit > 16_000 ||
       !Number.isInteger(characterLimit) || characterLimit < 1024 || characterLimit > 8_000_000 ||
@@ -176,7 +177,7 @@ export function createMapDataMotion(map: MapController, input: MapDataMotionOpti
     run.definitions.remove();
     for (const lease of run.leases) {
       const style = lease.node.style;
-      if (style.getPropertyValue(lease.property) !== lease.hidden || style.getPropertyPriority?.(lease.property) === '') continue;
+      if (style.getPropertyValue(lease.property) !== lease.hidden || stylePriority(style, lease.property) === '') continue;
       if (lease.value) style.setProperty(lease.property, lease.value, lease.priority);
       else style.removeProperty(lease.property);
     }
@@ -213,7 +214,7 @@ export function createMapDataMotion(map: MapController, input: MapDataMotionOpti
       if (leases.has(node)) return;
       const original = active?.leases.find(lease => lease.node === node && lease.property === property);
       const style = node.style;
-      leases.set(node, original ?? {node, property, hidden, value:style.getPropertyValue(property) || '', priority:style.getPropertyPriority?.(property) || ''});
+      leases.set(node, original ?? {node, property, hidden, value:style.getPropertyValue(property) || '', priority:stylePriority(style, property) || ''});
     }
 
     for (const viewId of ['main', ...next.frame.insets.map(inset => inset.id)]) {

@@ -1,3 +1,4 @@
+import {stylePriority} from './style-priority.js';
 import type {MapResult} from '@neural-maps/core';
 import type {MapController} from './types.js';
 import {inlineRasterSvg} from './raster.js';
@@ -37,7 +38,7 @@ export function createMapPresentation(controller:MapController,options:MapPresen
       if(document.fullscreenElement)return fail('FULLSCREEN_OWNED_ELSEWHERE','Another element owns fullscreen.');
       if(typeof root.requestFullscreen!=='function')return fail('FULLSCREEN_UNAVAILABLE','Fullscreen is unavailable in this browser.');
       const epoch=++generation;busy=true;
-      const current=controller.captureState().options;size=Object.freeze({width:current.width,height:current.height});rootStyle={width:root.style.width,height:root.style.height,widthPriority:root.style.getPropertyPriority?.('width')??'',heightPriority:root.style.getPropertyPriority?.('height')??'',hadStyle:root.hasAttribute('style')};
+      const current=controller.captureState().options;size=Object.freeze({width:current.width,height:current.height});rootStyle={width:root.style.width,height:root.style.height,widthPriority:stylePriority(root.style, 'width')??'',heightPriority:stylePriority(root.style, 'height')??'',hadStyle:root.hasAttribute('style')};
       try{
         // Invoke before any await so the original trusted user activation can be used by the browser.
         const pending=root.requestFullscreen();await pending;

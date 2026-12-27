@@ -42,8 +42,9 @@ void main(){
  float extent=a_positionRadiusStroke.z+a_positionRadiusStroke.w*0.5+u_viewport.z;
  v_offset=corner*extent;vec2 pixel=a_positionRadiusStroke.xy+v_offset;
  gl_Position=vec4(pixel.x/u_viewport.x*2.0-1.0,1.0-pixel.y/u_viewport.y*2.0,0.0,1.0);
- v_rotation=vec2(cos(a_rotationSymbol.x),sin(a_rotationSymbol.x));
- v_radiusStroke=a_positionRadiusStroke.zw;v_symbol=int(a_rotationSymbol.y+0.5);v_fill=a_fill;v_stroke=a_stroke;
+ v_symbol=int(a_rotationSymbol.y+0.5);
+ v_rotation=v_symbol==0?vec2(1.0,0.0):vec2(cos(a_rotationSymbol.x),sin(a_rotationSymbol.x));
+ v_radiusStroke=a_positionRadiusStroke.zw;v_fill=a_fill;v_stroke=a_stroke;
 }`;
 const FRAGMENT=`#version 300 es
 precision highp float;
@@ -69,7 +70,7 @@ float polygonDistance(vec2 q,float radius){
  return inside?-nearest:nearest;
 }
 void main(){
- vec2 q=vec2(v_rotation.x*v_offset.x+v_rotation.y*v_offset.y,-v_rotation.y*v_offset.x+v_rotation.x*v_offset.y);
+ vec2 q=v_symbol==0?v_offset:vec2(v_rotation.x*v_offset.x+v_rotation.y*v_offset.y,-v_rotation.y*v_offset.x+v_rotation.x*v_offset.y);
  float d=v_symbol==0?length(q)-v_radiusStroke.x:polygonDistance(q,v_radiusStroke.x);
  float aa=max(fwidth(d),0.0001),fillCoverage=1.0-smoothstep(-aa,aa,d);
  float strokeCoverage=v_radiusStroke.y>0.0?1.0-smoothstep(v_radiusStroke.y*0.5-aa,v_radiusStroke.y*0.5+aa,abs(d)):0.0;
@@ -85,6 +86,15 @@ function integer(value:unknown,fallback:number,min:number,max:number):number|und
 
 /** Optional dedicated GPU surface. False paint requires a separate Canvas2D/SVG fallback surface. */
 export function createWebglPointRenderer(canvas:HTMLCanvasElement,options:WebglPointRendererOptions={}):MapResult<WebglPointRenderer>{
+ return createRenderer(canvas,options,true);
+}
+
+/** Internal scratch surface with exclusively owned GL state. */
+export function createManagedWebglPointRenderer(canvas:HTMLCanvasElement,options:WebglPointRendererOptions):MapResult<WebglPointRenderer>{
+ return createRenderer(canvas,options,false);
+}
+
+function createRenderer(canvas:HTMLCanvasElement,options:WebglPointRendererOptions,validateEveryDraw:boolean):MapResult<WebglPointRenderer>{
  const o=optionsOwn(options);if(!o)return invalid('INVALID_WEBGL_OPTIONS','Expected plain renderer options without accessors.');
  for(const key of Object.keys(o))if(!['maxPoints','maxBufferBytes','maxColorCacheEntries','onFallback','onInvalidate'].includes(key))return invalid('INVALID_WEBGL_OPTIONS','Unsupported renderer option.');
  const maxPoints=integer(o.maxPoints,1_000_000,1,1_000_000),maxBytes=integer(o.maxBufferBytes,67_108_864,GLYPH_BYTES+STRIDE*2,268_435_456),maxColors=integer(o.maxColorCacheEntries,1024,0,16384);
@@ -96,11 +106,11 @@ export function createWebglPointRenderer(canvas:HTMLCanvasElement,options:WebglP
  const onFallback=o.onFallback,onInvalidate=o.onInvalidate;
  const gl=context,maxCapacity=Math.min(maxPoints,Math.floor((maxBytes-GLYPH_BYTES)/(STRIDE*2))),colors=new Map<string,number>();
  let status:WebglPointRendererState['status']='ready',lastDiagnostic:MapDiagnostic|undefined,drawCount=0,generation=0,capacity=0,gpuCapacity=0;
- let floats:Float32Array|undefined,bytes:Uint8Array|undefined;
+ let floats:Float32Array|undefined,bytes:Uint8Array|undefined,validated=false;
  let program:WebGLProgram|undefined,vao:WebGLVertexArrayObject|undefined,instances:WebGLBuffer|undefined,viewport:WebGLUniformLocation|undefined,viewportLimit=8192;
  const callback=(fn:unknown,value?:MapDiagnostic)=>{try{if(typeof fn==='function')fn(value);}catch{/* Caller callbacks cannot interrupt cleanup. */}};
  function fallback(code:string,message:string){const next=diagnostic(code,message),changed=lastDiagnostic?.code!==code||lastDiagnostic?.message!==message;lastDiagnostic=next;drawCount=0;if(changed)callback(onFallback,next);return false;}
- function dropGpu(destroy:boolean){if(destroy){try{if(instances)gl.deleteBuffer(instances);if(vao)gl.deleteVertexArray(vao);if(program)gl.deleteProgram(program);}catch{/* Context loss can race disposal. */}}program=vao=instances=viewport=undefined;gpuCapacity=0;}
+ function dropGpu(destroy:boolean){if(destroy){try{if(instances)gl.deleteBuffer(instances);if(vao)gl.deleteVertexArray(vao);if(program)gl.deleteProgram(program);}catch{/* Context loss can race disposal. */}}program=vao=instances=viewport=undefined;gpuCapacity=0;validated=false;}
  function initialize():boolean {
   let vertex:WebGLShader|null=null,fragment:WebGLShader|null=null,linked:WebGLProgram|null=null;
   try{
@@ -130,8 +140,8 @@ export function createWebglPointRenderer(canvas:HTMLCanvasElement,options:WebglP
    if(status==='disposed')return fallback('WEBGL_RENDERER_DISPOSED','The GPU point owner has been disposed.');if(status==='lost'||gl.isContextLost()){status='lost';dropGpu(false);return fallback('WEBGL_CONTEXT_LOST','The GPU context is lost; use a separate fallback surface.');}if(status==='failed')return false;if(!program&&!initialize())return false;
    try{
     const ordered=orderedPointLayers(frame,orderedLayerIds);if(ordered.status==='invalid')throw new PaintFailure(ordered.diagnostic.code,ordered.diagnostic.message);
-    clear();drawCount=0;if(!frame||!Number.isFinite(frame.width)||!Number.isFinite(frame.height)||frame.width<1||frame.height<1||frame.width>10000||frame.height>10000||!Array.isArray(frame.pointLayers)||typeof viewId!=='string'||!viewId)throw new PaintFailure('INVALID_WEBGL_FRAME','Expected a finite planned point-layer view.');
-    const requested=Number.isFinite(pixelRatio)&&pixelRatio>0?pixelRatio:1,ratio=Math.min(3,requested,viewportLimit/Math.max(frame.width,frame.height),Math.sqrt(16_777_216/(frame.width*frame.height))),width=Math.max(1,Math.floor(frame.width*ratio)),height=Math.max(1,Math.floor(frame.height*ratio));if(canvas.width!==width)canvas.width=width;if(canvas.height!==height)canvas.height=height;
+    drawCount=0;if(!frame||!Number.isFinite(frame.width)||!Number.isFinite(frame.height)||frame.width<1||frame.height<1||frame.width>10000||frame.height>10000||!Array.isArray(frame.pointLayers)||typeof viewId!=='string'||!viewId)throw new PaintFailure('INVALID_WEBGL_FRAME','Expected a finite planned point-layer view.');
+    const requested=Number.isFinite(pixelRatio)&&pixelRatio>0?pixelRatio:1,ratio=Math.min(3,requested,viewportLimit/Math.max(frame.width,frame.height),Math.sqrt(16_777_216/(frame.width*frame.height))),width=Math.max(1,Math.floor(frame.width*ratio)),height=Math.max(1,Math.floor(frame.height*ratio));if(canvas.width!==width){canvas.width=width;validated=false;}if(canvas.height!==height){canvas.height=height;validated=false;}
     gl.viewport(0,0,width,height);gl.disable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);gl.disable(gl.SCISSOR_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);clear();const registry=getFrameMapPatterns(frame),patterns=registry.enabled&&(!!registry.resolve||registry.assignments.some(rule=>rule.kind===undefined||rule.kind==='point'||rule.kind==='bubble'||rule.kind==='cluster')); 
     const item:{kind:MapPatternContext['kind'];id:string;name:string|undefined;value:number|null;layerId:string;viewId:string}={kind:'point',id:'',name:undefined,value:null,layerId:'',viewId};let count=0;
     const scene=getMapItemPaintScene(frame);
@@ -148,11 +158,21 @@ export function createWebglPointRenderer(canvas:HTMLCanvasElement,options:WebglP
       opacity=color==='none'?0:style?.fillOpacity??opacity;
       stroke=style?.stroke??stroke;
       strokeWidth=stroke==='none'?0:(style?.strokeWidth??strokeWidth)*scale;
-      if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(radius)||!Number.isFinite(strokeWidth)||!Number.isFinite(opacity)||!Number.isFinite(rotation)||opacity<0||opacity>1||strokeWidth<0||!shapeIndex.has(symbol))throw new PaintFailure('INVALID_WEBGL_GLYPH','The streamed glyph metadata is invalid.');reserve(count+1);const f=count*8,b=count*STRIDE,fill=color==='none'?0:rgb(color),outline=stroke==='none'?0:rgb(stroke);floats![f]=x;floats![f+1]=y;floats![f+2]=radius;floats![f+3]=strokeWidth;floats![f+4]=(rotation%360)*Math.PI/180;floats![f+5]=shapeIndex.get(symbol)!;bytes![b+24]=(fill>>>16)&255;bytes![b+25]=(fill>>>8)&255;bytes![b+26]=fill&255;bytes![b+27]=Math.round(opacity*255);bytes![b+28]=(outline>>>16)&255;bytes![b+29]=(outline>>>8)&255;bytes![b+30]=outline&255;bytes![b+31]=Math.round(alpha*255);count++;
+      const glyph=shapeIndex.get(symbol);
+      if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(radius)||!Number.isFinite(strokeWidth)||!Number.isFinite(opacity)||!Number.isFinite(rotation)||opacity<0||opacity>1||strokeWidth<0||glyph===undefined)throw new PaintFailure('INVALID_WEBGL_GLYPH','The streamed glyph metadata is invalid.');reserve(count+1);const f=count*8,b=count*STRIDE,fill=color==='none'?0:rgb(color),outline=stroke==='none'?0:rgb(stroke);floats![f]=x;floats![f+1]=y;floats![f+2]=radius;floats![f+3]=strokeWidth;floats![f+4]=(rotation%360)*Math.PI/180;floats![f+5]=glyph;bytes![b+24]=(fill>>>16)&255;bytes![b+25]=(fill>>>8)&255;bytes![b+26]=fill&255;bytes![b+27]=Math.round(opacity*255);bytes![b+28]=(outline>>>16)&255;bytes![b+29]=(outline>>>8)&255;bytes![b+30]=outline&255;bytes![b+31]=Math.round(alpha*255);count++;
      });
     }
-    if(count){gl.useProgram(program!);gl.uniform4f(viewport!,frame.width,frame.height,Math.max(frame.width/width,frame.height/height)*2,0);gl.bindVertexArray(vao!);gl.bindBuffer(gl.ARRAY_BUFFER,instances!);if(gpuCapacity!==capacity){gl.bufferData(gl.ARRAY_BUFFER,capacity*STRIDE,gl.DYNAMIC_DRAW);gpuCapacity=capacity;}gl.bufferSubData(gl.ARRAY_BUFFER,0,bytes!,0,count*STRIDE);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,count);gl.bindVertexArray(null);}
-    if(gl.isContextLost()){status='lost';dropGpu(false);return fallback('WEBGL_CONTEXT_LOST','The GPU context is lost; use a separate fallback surface.');}if(gl.getError()!==gl.NO_ERROR)throw new PaintFailure('WEBGL_DRAW_FAILED','The GPU instance upload or draw failed.');drawCount=count;lastDiagnostic=undefined;return true;
+    if(count){gl.useProgram(program!);gl.uniform4f(viewport!,frame.width,frame.height,Math.max(frame.width/width,frame.height/height)*2,0);gl.bindVertexArray(vao!);gl.bindBuffer(gl.ARRAY_BUFFER,instances!);if(gpuCapacity!==capacity){validated=false;gl.bufferData(gl.ARRAY_BUFFER,capacity*STRIDE,gl.DYNAMIC_DRAW);gpuCapacity=capacity;}gl.bufferSubData(gl.ARRAY_BUFFER,0,bytes!,0,count*STRIDE);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,count);gl.bindVertexArray(null);}
+    if(gl.isContextLost()){status='lost';dropGpu(false);return fallback('WEBGL_CONTEXT_LOST','The GPU context is lost; use a separate fallback surface.');}
+    // A synchronous error query stalls queued GPU work. Revalidate only after changing resources.
+    if(validateEveryDraw||!validated){
+     if(gl.getError()!==gl.NO_ERROR){
+      if(!validated)gpuCapacity=0;
+      throw new PaintFailure('WEBGL_DRAW_FAILED','The GPU instance upload or draw failed.');
+     }
+     validated=true;
+    }
+    drawCount=count;lastDiagnostic=undefined;return true;
    }catch(error){try{if(!gl.isContextLost())clear();}catch{/* The parent will hide the failed surface. */}return fallback(error instanceof PaintFailure?error.code:'WEBGL_DRAW_FAILED',error instanceof PaintFailure?error.message:'Unable to paint streamed GPU glyphs.');}
   },
   getState:()=>Object.freeze({status,drawCount,capacity,bufferBytes:status==='disposed'?0:capacity*STRIDE+gpuCapacity*STRIDE+GLYPH_BYTES,gpuBufferBytes:gpuCapacity*STRIDE,colorCacheEntries:colors.size,resourceGeneration:generation,lastDiagnostic}),

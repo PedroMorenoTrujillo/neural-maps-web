@@ -3,14 +3,16 @@ import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
+import {browserCoverage} from './browser-coverage.mjs';
 
 const {chromium} = await import(process.env.NEURAL_MAPS_PLAYWRIGHT_MODULE ?? 'playwright-core');
 const root = fileURLToPath(new URL('../', import.meta.url));
+const coverage = browserCoverage(process.env.NEURAL_MAPS_V8_COVERAGE_DIRECTORY);
 const sdk = (await build({absWorkingDir:root, stdin:{resolveDir:root, contents:`
   export {createMap, updatePointLayer} from '@neural-maps/web';
   export {createMapDataMotion} from '@neural-maps/web/motion';
   export {prepareMap, preparePointLayer, patchPointLayer, prepareFlowLayer} from '@neural-maps/core';
-`}, bundle:true, format:'esm', target:'es2022', write:false})).outputFiles[0].contents;
+`}, bundle:true, format:'esm', target:'es2022', write:false, ...(coverage ? {external:coverage.external} : {})})).outputFiles[0].contents;
 const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>body{margin:0}#fixture{width:640px}</style><div id="fixture"></div>
 <script type="module">
@@ -45,18 +47,21 @@ const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
 </script>`;
 const server = createServer((request, response) => {
   if (request.url === '/sdk.js') response.writeHead(200, {'content-type':'text/javascript'}).end(sdk);
-  else if (request.url === '/') response.writeHead(200, {'content-type':'text/html'}).end(html);
+  else if (request.url === '/') response.writeHead(200, {'content-type':'text/html'}).end(coverage?.document(html) ?? html);
   else response.writeHead(404).end();
 });
 
 let browser;
 try {
   await new Promise((resolve, reject) => {server.once('error', reject); server.listen(0, '127.0.0.1', resolve);});
-  browser = await chromium.launch({executablePath:process.env.NEURAL_MAPS_CHROMIUM ?? '/usr/bin/chromium', headless:true, args:['--no-sandbox', '--disable-dev-shm-usage']});
+  const origin = 'http://127.0.0.1:'+server.address().port;
+  const executablePath = process.env.NEURAL_MAPS_CHROMIUM_PATH ?? process.env.NEURAL_MAPS_CHROMIUM;
+  browser = await chromium.launch({...(executablePath ? {executablePath} : {}), headless:true, args:['--no-sandbox', '--disable-dev-shm-usage']});
   const page = await browser.newPage({viewport:{width:760,height:560}, reducedMotion:'no-preference'});
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto('http://127.0.0.1:'+server.address().port);
+  await coverage?.start(page, origin);
+  await page.goto(origin);
   await page.waitForFunction(() => window.ready);
 
   const motion = await page.evaluate(() => {
@@ -123,6 +128,8 @@ try {
   await page.evaluate(() => {setup(); move();});
   assert.equal(await page.evaluate(() => motion.getState().reason), 'reduced-motion');
   assert.deepEqual(errors, []);
+  await coverage?.stop(page);
+  await coverage?.write();
   console.log(JSON.stringify({chromium:browser.version(), compatibleRibbonAndBubble:true, computedColor:true, physicalCommittedPicking:true, instantLegendState:true, rapidVisibilityReversal:true, canvasSurfaceRestored:true, nativeRafAndReducedMotion:true}));
 } finally {
   await browser?.close();

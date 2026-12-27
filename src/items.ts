@@ -27,7 +27,7 @@ export function originalItemContext(context:MapItemContext,options:ItemSourceOpt
  case 'point':case 'bubble':{const source=sourceLayer(options.pointLayers,context.point.layerId,pointSources);if(source){availability=getPreparedPointAvailability(source,context.id);value=getPreparedPoint(source,context.id)?.value;}break;}
  case 'cluster':availability=state(context.value);break;
  case 'route':availability=originalRouteAvailability(context.route,options)??availability;value=context.route.value;break;
- case 'tile':value=context.tile.value;availability=state(value);break;
+ case 'tile':value=context.tile.value;availability=context.tile.availability;break;
  case 'marker':value=context.marker.value;availability=state(value);break;
  }
  const legacyValue=availability==='absent'||availability==='null'?null:value??null,sourceValue=aggregate||availability===undefined||availability==='absent'?undefined:availability==='null'?null:value;
@@ -35,7 +35,7 @@ export function originalItemContext(context:MapItemContext,options:ItemSourceOpt
 }
 /** Compatibility alias for internal consumers that previously normalized routes only. */
 export const originalRouteContext=originalItemContext;
-export const tileItem=(tile:TilePoint,viewId=tile.viewId??'main'):MapItemContext=>Object.freeze({kind:'tile',id:tile.id,name:tile.name,...measurement(tile.value,state(tile.value)),viewId,layerId:tile.layerId,tile});
+export const tileItem=(tile:TilePoint,viewId=tile.viewId??'main'):MapItemContext=>Object.freeze({kind:'tile',id:tile.id,name:tile.name,...measurement(tile.value,tile.availability),viewId,layerId:tile.layerId,tile});
 export const markerItem=(marker:PlannedMarker,viewId='main'):MapItemContext=>Object.freeze({kind:'marker',id:marker.id,name:marker.name,...measurement(marker.value,state(marker.value)),viewId,marker});
 export function routeAnchor(route:PlannedRoute):XY|undefined {
   if(route.curves.length){const c=route.curves[Math.floor(route.curves.length/2)]!;return {x:(c.start.x+2*c.control.x+c.end.x)/4,y:(c.start.y+2*c.control.y+c.end.y)/4};}

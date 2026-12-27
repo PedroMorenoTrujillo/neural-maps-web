@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseHTML} from 'linkedom';
-import {createMap, prepareMap, preparePointLayer, prepareFlowLayer, patchPointLayer, updatePointLayer} from '../dist/index.js';
+import {createMap, prepareMap, preparePointLayer, prepareFlowLayer, patchPointLayer, updatePointLayer, createPointImageResources, prepareMapPatterns} from '../dist/index.js';
 import {createMapDataMotion} from '../dist/entries/motion.js';
+import {sameMotionViews} from '../dist/data-motion-scene.js';
+import {snapshotOptions} from '../dist/snapshot.js';
 
 function ok(result) {
   assert.equal(result.status, 'ok', JSON.stringify(result.diagnostic));
@@ -142,6 +144,126 @@ test('an accepted weight update changes ribbon shape and opacity while preservin
   assert.equal(Number(fill.getAttribute('opacity')), (originalOpacity + opacity(host.querySelector('[data-route="arc"]'))) / 2);
   assert.equal(map.captureState().options.routeLayers[0].flowData[0].weight, 9);
   assert.equal(flows.flowData[0].weight, 2);
+});
+
+test('reconstructed equivalent presentation options allow route animation without extra renders or an idle animation', t => {
+  const resolve = () => undefined;
+  const presentation = () => ({
+    theme:{base:'light', accent:'#007aff'},
+    appearance:{background:'#ffffff', source:{regions:{stroke:'#999999', strokeWidth:1, dash:[2,1]}}},
+    patterns:{definitions:[{id:'spots', kind:'dots', foreground:'#006699'}], assignments:[{kind:'region', id:'land', patternId:'spots'}], resolve},
+    layerOrder:[{target:{kind:'source'}, zIndex:1}, {target:{kind:'route', layerId:'flows'}, zIndex:3}],
+  });
+  const {map, motion, host, clock, endpoints, rows, flowOptions} = setup(t, presentation(), {layers:['flows']});
+  let renders = 0;
+  t.after(map.subscribe(() => renders++, {types:['render']}));
+  const before = map.captureState(), nativePath = path(host, '[data-route="arc"] [data-flow-fill]');
+  const replacement = ok(prepareFlowLayer([{...rows[0], weight:9}], {...flowOptions, pointLayers:[endpoints]}));
+  const equivalent = presentation();
+  equivalent.theme = {accent:'#007aff', base:'light'}; // property insertion order is not paint order
+  ok(map.updateOptions({...equivalent, routeLayers:[replacement]}));
+  assert.notEqual(map.captureState().options.appearance, before.options.appearance);
+  assert.notEqual(map.captureState().options.patterns, before.options.patterns);
+  assert.notEqual(map.captureState().options.layerOrder, before.options.layerOrder);
+  assert.equal(motion.getState().reason, 'running');
+  assert.equal(clock.pending, 1);
+  assert.equal(path(image(host, 'arc'), '[data-flow-fill]'), nativePath);
+  const accepted = path(host, '[data-route="arc"] [data-flow-fill]'), committedRenders = renders;
+  assert.notEqual(accepted, nativePath);
+  clock.step(100);
+  assert.notEqual(path(image(host, 'arc'), '[data-flow-fill]'), nativePath);
+  assert.notEqual(path(image(host, 'arc'), '[data-flow-fill]'), accepted);
+  clock.step(200);
+  assert.equal(motion.getState().reason, 'complete');
+  assert.equal(clock.pending, 0);
+  assert.equal(layer(host, 'flows'), null);
+  assert.equal(host.querySelector('[data-map-slot-layer="flows"]').style.getPropertyValue('opacity') || '', '');
+  assert.equal(renders, committedRenders);
+  ok(map.updateOptions(presentation()));
+  assert.equal(motion.getState().active, false);
+  assert.equal(clock.pending, 0);
+  assert.equal(layer(host, 'flows'), null);
+  assert.equal(path(host, '[data-route="arc"] [data-flow-fill]'), accepted);
+});
+
+test('changed presentation, callback, prepared patterns or point-image ownership still snap and clean up', t => {
+  const resolve = () => undefined;
+  const config = {
+    appearance:{background:'#ffffff', source:{regions:{stroke:'#999999', dash:[2,1]}}},
+    theme:{base:'light'},
+    patterns:{definitions:[{id:'spots', kind:'dots', foreground:'#006699'}], resolve},
+    layerOrder:[{target:{kind:'source'}, zIndex:1}, {target:{kind:'route', layerId:'flows'}, zIndex:3}],
+  };
+  const {map, motion, host, clock, endpoints, rows, flowOptions, flows} = setup(t, config, {layers:['flows']});
+  const replacement = ok(prepareFlowLayer([{...rows[0], weight:9}], {...flowOptions, pointLayers:[endpoints]}));
+  const firstResources = ok(createPointImageResources()), secondResources = ok(createPointImageResources());
+  t.after(() => {firstResources.destroy(); secondResources.destroy();});
+  const preparedPatterns = ok(prepareMapPatterns(config.patterns)), anotherPrepared = ok(prepareMapPatterns({...config.patterns}));
+  assert.notEqual(preparedPatterns, anotherPrepared);
+  const cases = [
+    {appearance:{...config.appearance, background:'#f0f0f0'}},
+    {appearance:{...config.appearance, source:{regions:{stroke:'#999999', dash:[1,2]}}}},
+    {theme:{base:'dark'}},
+    {patterns:{...config.patterns, resolve:() => undefined}},
+    {layerOrder:[{target:{kind:'source'}, zIndex:5}, {target:{kind:'route', layerId:'flows'}, zIndex:3}]},
+    {pointImages:secondResources},
+    {patterns:anotherPrepared},
+  ];
+  for (const patch of cases) {
+    const baseline = {...config, pointImages:patch.pointImages ? firstResources : undefined, patterns:patch.patterns===anotherPrepared ? preparedPatterns : config.patterns};
+    ok(map.updateOptions({...baseline, routeLayers:[flows]}));
+    motion.cancel();
+    ok(map.updateOptions({routeLayers:[replacement]}));
+    assert.equal(motion.getState().reason, 'running');
+    ok(map.updateOptions(patch));
+    assert.equal(motion.getState().reason, 'incompatible-view');
+    assert.equal(layer(host, 'flows'), null);
+    assert.equal(clock.pending, 0);
+    assert.equal(host.querySelector('[data-map-slot-layer="flows"]').style.getPropertyValue('opacity') || '', '');
+  }
+});
+
+test('camera movement, projection and dimensions still cancel or snap active route animation', t => {
+  const {map, motion, host, clock, flows, endpoints, rows, flowOptions} = setup(t, {appearance:{background:'#ffffff'}});
+  const replacement = ok(prepareFlowLayer([{...rows[0], weight:9}], {...flowOptions, pointLayers:[endpoints]}));
+  function start() {
+    ok(map.updateOptions({routeLayers:[flows]}));
+    motion.cancel();
+    ok(map.updateOptions({routeLayers:[replacement], appearance:{background:'#ffffff'}}));
+    assert.equal(motion.getState().reason, 'running');
+  }
+  start();
+  const camera = map.getFrame().camera;
+  ok(map.setView([2,1], 2));
+  assert.notDeepEqual(map.getFrame().camera, camera);
+  assert.equal(motion.getState().reason, 'cancelled');
+  assert.equal(clock.pending, 0);
+  start();
+  ok(map.updateOptions({projection:'mercator'}));
+  assert.equal(motion.getState().reason, 'incompatible-view');
+  assert.equal(clock.pending, 0);
+  start();
+  ok(map.updateOptions({height:500}));
+  assert.equal(motion.getState().reason, 'incompatible-view');
+  assert.equal(clock.pending, 0);
+  start();
+  motion.cancel();
+  assert.equal(motion.getState().reason, 'cancelled');
+  assert.equal(clock.pending, 0);
+  assert.equal(layer(host, 'flows'), null);
+});
+
+test('presentation compatibility stays bounded and does not recursively compare opaque values', () => {
+  const frame = {width:640, height:480, projectionModel:{key:'fixture'}, insets:[]};
+  const scene = options => ({frame, snapshot:{options:snapshotOptions(options)}, images:undefined});
+  const styles = Object.fromEntries(Array.from({length:16_385}, (_, i) => ['region-'+i, {fill:'#112233'}]));
+  const large = scene({appearance:{regionStyles:styles}});
+  assert.equal(sameMotionViews(large, large), true); // same snapshot, even outside the comparison budget
+  assert.equal(sameMotionViews(large, scene({appearance:{regionStyles:styles}})), false);
+  const cyclic = {};cyclic.self = cyclic;
+  assert.equal(sameMotionViews(scene({appearance:cyclic}), scene({appearance:cyclic})), false);
+  class Opaque {constructor(){this.fill='#112233';}}
+  assert.equal(sameMotionViews(scene({appearance:new Opaque()}), scene({appearance:new Opaque()})), false);
 });
 
 test('an invalid linked update keeps the accepted frame, DOM, active presentation and pending animation intact', t => {

@@ -1,7 +1,25 @@
 {
   "name": "@neural-maps/web",
-  "version": "0.0.2",
-  "description": "JavaScript and TypeScript SVG and Canvas maps for Neural.",
+  "version": "1.0.3",
+  "description": "Interactive maps for JavaScript and TypeScript with SVG and Canvas rendering.",
+  "homepage": "https://maps.neuralui.org",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PedroMorenoTrujillo/neural-maps-web.git"
+  },
+  "bugs": {
+    "url": "https://github.com/PedroMorenoTrujillo/neural-maps-web/issues"
+  },
+  "keywords": [
+    "neural-maps",
+    "maps",
+    "geojson",
+    "topojson",
+    "javascript",
+    "typescript",
+    "svg",
+    "canvas"
+  ],
   "type": "module",
   "license": "MIT",
   "sideEffects": false,
@@ -9,10 +27,11 @@
     "dist",
     "README.md",
     "LICENSE",
-    "docs"
+    "docs",
+    "CHANGELOG.md"
   ],
   "dependencies": {
-    "@neural-maps/core": "0.0.2"
+    "@neural-maps/core": "1.0.1"
   },
   "exports": {
     ".": {
@@ -54,12 +73,18 @@
     "./map": {
       "types": "./dist/map.d.ts",
       "import": "./dist/map.js"
+    },
+    "./adapter": {
+      "types": "./dist/entries/adapter.d.ts",
+      "import": "./dist/entries/adapter.js"
     }
   },
   "scripts": {
     "setup": "node tooling/setup-local.mjs",
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test --test-reporter=tap tests/*.test.mjs",
+    "test:coverage": "npm run build && node development/node_modules/c8/bin/c8.js --all --include=\"dist/**/*.js\" --reports-dir=artifacts/coverage --reporter=json --reporter=json-summary --reporter=text-summary --check-coverage --lines=95 --branches=95 --functions=95 --statements=95 node --test --test-reporter=dot tests/*.test.mjs",
+    "test:coverage:browser": "npm run build && node tooling/run-combined-coverage.mjs",
     "pack:local": "npm pack --ignore-scripts --pack-destination artifacts --cache artifacts/.npm-cache",
     "check": "npm test && npm run pack:local && node tooling/verify-package.mjs && npm run check:table-examples && npm run check:modules",
     "bundle:showcase": "npm run build && node tooling/bundle-showcase.mjs",

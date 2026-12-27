@@ -1,3 +1,4 @@
+import {replaceMapContent} from './render-fragment.js';
 import type {MapFrame,RasterTile} from '@neural-maps/core';
 import type {MapOptions} from './types.js';
 import {MapRenderError} from './svg-budget.js';
@@ -292,7 +293,7 @@ export async function inlineRasterSvg(
     }));
     if(cancel.signal.aborted)throw cancel.signal.reason;
     const surface=document.createElement('div');
-    surface.innerHTML=svg;
+    replaceMapContent(surface,svg);
     for(const node of surface.querySelectorAll('image[data-raster-tile]')){
       const data=embedded.get(node.getAttribute('href')!);
       if(!data)throw Error('An exported raster tile does not belong to the captured scene.');

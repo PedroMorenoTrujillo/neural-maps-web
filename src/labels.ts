@@ -6,12 +6,16 @@ import {getFrameMapAppearance} from './appearance.js';
 import type {ResolvedMapAppearance} from './appearance.js';
 import {isOwnedSnapshot} from './snapshot.js';
 import {formatLabel,labelColors} from './label-presentation.js';
+import {routeLabelGuide,routeLabelPath} from './route-label.js';
+import type {RouteLabelGuide} from './route-label.js';
 const kinds:readonly MapItemKind[]=['region','area','tile','point','bubble','cluster','route','marker'];
 const invalid=(message:string,path='options.labels'):MapResult<never>=>({status:'invalid',diagnostic:{code:'INVALID_LABEL_OPTIONS',message,path}});
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 const cache=new WeakMap<MapFrame,{labels:MapOptions['labels'];show:boolean|undefined;viewId:string;appearance:ResolvedMapAppearance;view:ViewContext;result:MapResult<MapLabelScene>}[]>();
 const prepared=new WeakSet<object>(),preparedInputs=new WeakMap<object,MapLabelOptions>();
-const styleFields=['enabled','fontSize','lineHeight','color','haloColor','haloWidth','fontFamily','fontWeight','fontStyle','positions','offset','distance','priority','formatter','format','contrast','showWithoutGlyph','rotation','align','verticalAlign','connector'] as const;
+const styleFields=['enabled','fontSize','lineHeight','color','haloColor','haloWidth','fontFamily','fontWeight','fontStyle','positions','offset','distance','priority','formatter','format','contrast','showWithoutGlyph','rotation','align','verticalAlign','connector','routePath'] as const;
+const overrideFields=[...styleFields,'text'] as const;
+const variantFields=[...overrideFields,'id'] as const;
 const configFields=[...styleFields,'kinds','layers','maxCandidates','maxLabels','padding','allowOverlap','allowOutside','measureText','units','resolve','maxVisits','maxComparisons','maxTextCharacters','maxTextRuns'] as const;
 const accepted=new WeakMap<MapFrame,Map<string,MapResult<MapLabelScene>>>();
 interface ViewContext {readonly scale:number;readonly x:number;readonly y:number;readonly shape?:'rectangle'|'ellipse'|'polygon';readonly field?:readonly XY[];readonly occluders?:readonly LabelField[];}
@@ -23,11 +27,17 @@ function fields(value:unknown,names:readonly string[]):Record<string,unknown>{co
 function list(value:unknown,max:number):unknown[]{if(!Array.isArray(value)||value.length>max)throw Error('Label list exceeds its budget.');const output:unknown[]=[];for(let i=0;i<value.length;i++){const d=Object.getOwnPropertyDescriptor(value,String(i));if(!d||!('value'in d))throw Error('Expected dense label lists without accessors.');output.push(d.value);}return output;}
 function copyRule(value:unknown,root=false):MapLabelOptions{
  const out=fields(value,root?configFields:styleFields);if(out.offset!==undefined)out.offset=Object.freeze(fields(out.offset,['x','y']));if(out.positions!==undefined)out.positions=Object.freeze(list(out.positions,5));if(out.connector!==undefined&&out.connector!==false){const connector=fields(out.connector,['gap','minLength','stroke','strokeWidth','dash']);if(connector.dash!==undefined)connector.dash=Object.freeze(list(connector.dash,16));out.connector=Object.freeze(connector);}
+ if(out.routePath!==undefined&&typeof out.routePath!=='boolean')out.routePath=Object.freeze(fields(out.routePath,['startOffset','offset','keepUpright']));
  for(const key of['kinds','layers'])if(out[key]!==undefined){const input=record(out[key]),entries=Object.keys(input);if(entries.length>10000)throw Error('Label rules exceed their budget.');const own:Record<string,unknown>=Object.create(null);for(const id of entries){if(!id||id.length>2048)throw Error('Invalid label rule identity.');const d=Object.getOwnPropertyDescriptor(input,id)!;if(!('value'in d))throw Error('Label rule accessors are not supported.');own[id]=typeof d.value==='boolean'?d.value:copyRule(d.value);}out[key]=Object.freeze(own);}
  return Object.freeze(out) as MapLabelOptions;
 }
 function sameConfig(a:unknown,b:unknown):boolean{if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object')return false;const left=Object.keys(a),right=Object.keys(b);return left.length===right.length&&left.every(key=>Object.hasOwn(b,key)&&sameConfig((a as Record<string,unknown>)[key],(b as Record<string,unknown>)[key]));}
+const defaultLabelOptions:MapLabelOptions=Object.freeze(Object.create(null));
+const emptyLabelScene:MapResult<MapLabelScene>=Object.freeze({status:'ok',value:Object.freeze({
+ labels:Object.freeze([]),candidateCount:0,rejectedCount:0,limitReached:false,candidateLimitReached:false
+})});
 function configOf(value:MapOptions['labels']):MapResult<MapLabelOptions>{
+ if(value===undefined||value===defaultLabelOptions)return {status:'ok',value:defaultLabelOptions};
  if(value&&prepared.has(value))return{status:'ok',value};if(value&&isOwnedSnapshot(value)){const prior=preparedInputs.get(value);if(prior)return{status:'ok',value:prior};}
  try{const config=copyRule(value??{},true),checked=checkLabels(config);if(checked.status==='invalid')return checked;prepared.add(config);if(value&&isOwnedSnapshot(value))preparedInputs.set(value,config);return{status:'ok',value:config};}catch(error){return invalid(error instanceof Error?error.message:'Invalid label options.');}
 }
@@ -44,6 +54,10 @@ function checkLabels(config:MapLabelOptions):MapResult<true>{
   for(const key of['color','haloColor']as const)if(r[key]!==undefined&&!hex(r[key]))return invalid('Label colors must be hexadecimal.');if(r.fontFamily!==undefined&&(typeof r.fontFamily!=='string'||r.fontFamily.length>256||/[\u0000-\u001f\u007f]/.test(r.fontFamily)))return invalid('Invalid label font family.');
   if(r.positions!==undefined&&(!r.positions.length||r.positions.some(p=>!['center','above','below','left','right'].includes(p))))return invalid('Invalid label positions.');
   if(r.connector){const c=r.connector;if(c.stroke!==undefined&&!hex(c.stroke)||c.strokeWidth!==undefined&&(!finite(c.strokeWidth)||c.strokeWidth<0||c.strokeWidth>32)||[c.gap,c.minLength].some(v=>v!==undefined&&(!finite(v)||v<0||v>10000))||c.dash?.some(v=>!finite(v)||v<0||v>100))return invalid('Invalid label connector.');}
+  if(typeof r.routePath==='object'){
+    const {startOffset,offset,keepUpright}=r.routePath;
+    if(startOffset!==undefined&&(!finite(startOffset)||startOffset<0||startOffset>100)||offset!==undefined&&(!finite(offset)||Math.abs(offset)>256)||keepUpright!==undefined&&typeof keepUpright!=='boolean')return invalid('Invalid route label path positioning.');
+  }
  }
  for(const[key,max]of[['maxCandidates',100000],['maxLabels',10000],['maxVisits',100000000],['maxComparisons',10000000],['maxTextCharacters',4000000],['maxTextRuns',200000]]as const){const value=config[key];if(value!==undefined&&(!Number.isInteger(value)||value<0||value>max))return invalid('Invalid label budget.');}
  if(config.padding!==undefined&&(!finite(config.padding)||config.padding<0||config.padding>100))return invalid('Invalid collision padding.');for(const flag of['allowOverlap','allowOutside']as const)if(config[flag]!==undefined&&typeof config[flag]!=='boolean')return invalid('Expected a boolean.');if(config.measureText!==undefined&&typeof config.measureText!=='function'||config.resolve!==undefined&&typeof config.resolve!=='function'||config.units!==undefined&&!['view','root'].includes(config.units))return invalid('Invalid label metric, entity resolver or units.');return{status:'ok',value:true};
@@ -69,22 +83,56 @@ function scalePlaced(label:PlacedLabel,scale:number):PlacedLabel{
 function calculateLabels(frame:MapFrame,options:MapOptions,viewId:string,view:ViewContext):MapResult<MapLabelScene>{
   let appearance:ResolvedMapAppearance;try{appearance=getFrameMapAppearance(frame,options);}catch(error){return invalid(error instanceof Error?error.message:'Invalid map appearance.','options.appearance');}
   const normalized=configOf(options.labels);if(normalized.status==='invalid')return normalized;const config=normalized.value,show=config.enabled??(options.showLabels??options.labels!==undefined),entries=cache.get(frame)??[],prior=entries.find(entry=>sameConfig(entry.labels,config)&&sameConfig(entry.view,view)&&entry.show===show&&entry.viewId===viewId&&entry.appearance===appearance);if(prior)return prior.result;
-  const enabled=show,rules=new Map<string,MapLabelRule|undefined>(),candidates:LabelCandidate[]=[],contexts:MapItemContext[]=[],styles:MapLabelRule[]=[],limit=config.maxCandidates??10000;let scanned=0,capped=false;
+  if(!show&&config===defaultLabelOptions)return emptyLabelScene;
+  const enabled=show,rules=new Map<string,MapLabelRule|undefined>(),candidates:LabelCandidate[]=[],contexts:MapItemContext[]=[],styles:MapLabelRule[]=[],limit=config.maxCandidates??10000;let scanned=0,capped=false,variantIds:Map<number,string>|undefined,routeGuides:Map<number,{guide:RouteLabelGuide;offset:number}>|undefined;
+  const labelField={x:0,y:0,width:frame.width,height:frame.height,shape:view.shape,field:view.field};
+  function visible(anchor:XY):boolean {
+    return pointInField(anchor,labelField)&&!view.occluders?.some(field=>pointInField({x:anchor.x*view.scale+view.x,y:anchor.y*view.scale+view.y},field));
+  }
   function rule(kind:MapItemKind,layerId?:string):MapLabelRule|undefined {
     const key=JSON.stringify([kind,layerId]);if(rules.has(key))return rules.get(key);const own=config.kinds?.[kind],layer=layerId===undefined?undefined:config.layers?.[layerId],r={...config,...(typeof own==='object'?own:{}),...(typeof layer==='object'?layer:{})},on=typeof layer==='boolean'?layer:typeof layer==='object'&&layer.enabled!==undefined?layer.enabled:typeof own==='boolean'?own:typeof own==='object'?own.enabled??true:kind==='region'||kind==='tile';const result=on?r:undefined;rules.set(key,result);return result;
   }
-  function add(context:MapItemContext,anchor:XY|undefined,priority=0,distance=4){
-    let style=rule(context.kind,context.layerId);if(!style||!anchor||!pointInField(anchor,{x:0,y:0,width:frame.width,height:frame.height,shape:view.shape,field:view.field})||view.occluders?.some(field=>pointInField({x:anchor.x*view.scale+view.x,y:anchor.y*view.scale+view.y},field)))return;
-    if(scanned>=limit){capped=true;return;}scanned++;
-    let supplied:unknown;let hasText=false;if(config.resolve){const resolved=config.resolve(Object.freeze({...context,anchor:Object.freeze({...anchor}),rootAnchor:Object.freeze({x:anchor.x*view.scale+view.x,y:anchor.y*view.scale+view.y}),sourceViewId:viewId}));if(resolved===false)return;if(resolved!==undefined){const override=fields(resolved,[...styleFields,'text']);if(override.formatter!==undefined||typeof override.priority==='function')throw Error('Entity label rules cannot introduce nested callbacks.');if(Object.hasOwn(override,'text')){supplied=override.text;hasText=true;}const own=copyRule(override);const checked=checkLabels(own);if(checked.status==='invalid')throw Error(checked.diagnostic.message);style={...style,...own};if(style.enabled===false)return;}}
-    let labelContent=supplied;
-    if(!hasText){
-      if(typeof style.format==='string')labelContent=formatLabel(style.format,context);
-      else labelContent=style.formatter?style.formatter(context):context.name;
+  function appendLabel(context:MapItemContext,anchor:XY,style:MapLabelRule,priority:number,distance:number,override?:Record<string,unknown>,variantId?:string){
+    if(override){
+      if(override.formatter!==undefined||typeof override.priority==='function')throw Error('Entity label rules cannot introduce nested callbacks.');
+      const own=copyRule(override),checked=checkLabels(own);
+      if(checked.status==='invalid')throw Error(checked.diagnostic.message);
+      style={...style,...own};if(style.enabled===false)return;
     }
+    if(candidates.length>=limit){capped=true;return;}
+    const settings=typeof style.routePath==='object'?style.routePath:undefined;
+    const guide=style.routePath&&context.kind==='route'?routeLabelGuide(context.route,frame.width,frame.height,settings?.startOffset??50,settings?.keepUpright!==false):undefined;
+    if(context.kind==='route'&&!visible(guide?.anchor??anchor))return;
+    const labelContent=override&&Object.hasOwn(override,'text')?override.text:typeof style.format==='string'?formatLabel(style.format,context):style.formatter?style.formatter(context):context.name;
     const formatted=content(labelContent);if(!formatted)return;const text=formatted.text;
     const rank=typeof style.priority==='function'?style.priority(context):style.priority??priority;if(!finite(rank))throw Error('Label priority must be finite.');
-    candidates.push({id:JSON.stringify([context.kind,context.layerId,context.id]),text,richText:formatted.richText,rotation:style.rotation,align:style.align,verticalAlign:style.verticalAlign,fontFamily:style.fontFamily??appearance.fontFamily,fontWeight:style.fontWeight,fontStyle:style.fontStyle,connector:style.connector||undefined,anchor,fontSize:style.fontSize??10,lineHeight:style.lineHeight,offset:style.offset,positions:style.positions??(context.kind==='marker'||context.kind==='point'||context.kind==='bubble'||context.kind==='cluster'?['above','below','right','left']:['center']),distance:style.distance??distance,priority:rank});contexts.push(context);styles.push(style);
+    const along=guide&&!/[\r\n]/.test(text)?guide:undefined;
+    if(context.kind==='route'&&!along&&!visible(anchor))return;
+    const offset=(settings?.offset??-4)/(config.units==='root'?view.scale:1);
+    const angle=(along?.angle??0)*Math.PI/180;
+    const at=along?{x:along.anchor.x-Math.sin(angle)*offset,y:along.anchor.y+Math.cos(angle)*offset}:anchor;
+    const identity:ReadonlyArray<string|undefined>=variantId===undefined?[context.kind,context.layerId,context.id]:[context.kind,context.layerId,context.id,variantId];
+    if(variantId!==undefined)(variantIds??=new Map()).set(candidates.length,variantId);
+    if(along)(routeGuides??=new Map()).set(candidates.length,{guide:along,offset});
+    candidates.push({id:JSON.stringify(identity),text,richText:formatted.richText,rotation:along?.angle??style.rotation,align:along?'center':style.align,verticalAlign:along?'middle':style.verticalAlign,fontFamily:style.fontFamily??appearance.fontFamily,fontWeight:style.fontWeight,fontStyle:style.fontStyle,connector:along?undefined:style.connector||undefined,anchor:at,fontSize:style.fontSize??10,lineHeight:style.lineHeight,offset:along?undefined:style.offset,positions:along?['center']:style.positions??(context.kind==='marker'||context.kind==='point'||context.kind==='bubble'||context.kind==='cluster'?['above','below','right','left']:['center']),distance:style.distance??distance,priority:rank});contexts.push(context);styles.push(style);
+  }
+  function add(context:MapItemContext,anchor:XY|undefined,priority=0,distance=4){
+    const style=rule(context.kind,context.layerId);if(!style||!anchor)return;
+    if(!(context.kind==='route'&&(style.routePath||config.resolve))&&!visible(anchor))return;
+    if(scanned>=limit||candidates.length>=limit){capped=true;return;}scanned++;
+    const resolved=config.resolve?.(Object.freeze({...context,anchor:Object.freeze({...anchor}),rootAnchor:Object.freeze({x:anchor.x*view.scale+view.x,y:anchor.y*view.scale+view.y}),sourceViewId:viewId}));
+    if(resolved===false)return;
+    if(!Array.isArray(resolved)){
+      appendLabel(context,anchor,style,priority,distance,resolved===undefined?undefined:fields(resolved,overrideFields));
+      return;
+    }
+    const ids=new Set<string>();
+    for(const entry of list(resolved,16)){
+      const variant=fields(entry,variantFields),id=variant.id;
+      if(typeof id!=='string'||!id.trim()||id.length>128||/[\u0000-\u001f\u007f]/.test(id)||ids.has(id))throw Error('Label variant IDs must be unique, nonempty text up to 128 characters.');
+      ids.add(id);
+      appendLabel(context,anchor,style,priority,distance,variant,id);
+    }
   }
   if(enabled)try{
     const t=frame.viewTransform,pixel=(p:XY)=>({x:p.x*t.scale+t.offsetX,y:p.y*t.scale+t.offsetY});
@@ -106,6 +154,13 @@ function calculateLabels(frame:MapFrame,options:MapOptions,viewId:string,view:Vi
   }catch(error){return invalid(error instanceof Error?error.message:'Label formatter failed.');}
   const metricScale=config.units==='root'?view.scale:1,layoutCandidates=metricScale===1?candidates:candidates.map((candidate,index)=>({...candidate,anchor:{x:candidate.anchor.x*metricScale,y:candidate.anchor.y*metricScale},distance:styles[index]!.distance??(contexts[index]!.kind==='point'||contexts[index]!.kind==='bubble'||contexts[index]!.kind==='cluster'?(contexts[index]! as Extract<MapItemContext,{kind:'point'|'bubble'|'cluster'}>).point.radius*metricScale+4:candidate.distance)}));
   const result=layoutLabels(layoutCandidates,{width:frame.width*metricScale,height:frame.height*metricScale,...(view.shape==='ellipse'?{clip:{type:'ellipse' as const,bounds:{left:0,top:0,right:frame.width*metricScale,bottom:frame.height*metricScale}}}:view.shape==='polygon'&&view.field?{clip:{type:'polygon' as const,points:view.field.map(p=>({x:p.x*metricScale,y:p.y*metricScale}))}}:{}),maxLabels:config.maxLabels,padding:config.padding,allowOverlap:config.allowOverlap,allowOutside:config.allowOutside,maxVisits:config.maxVisits,maxComparisons:config.maxComparisons,maxTextCharacters:config.maxTextCharacters,maxTextRuns:config.maxTextRuns,measureText:config.measureText});if(result.status==='invalid')return result;
-  const labels:readonly MapLabel[]=Object.freeze(result.value.labels.map(placed=>{const label=metricScale===1?placed:scalePlaced(placed,1/metricScale),style=styles[label.index]!;return Object.freeze({...label,context:contexts[label.index]!,...labelColors(contexts[label.index]!,style,appearance),haloWidth:(style.haloWidth??2.8)/metricScale,fontFamily:style.fontFamily??appearance.fontFamily,...(style.fontWeight?{fontWeight:style.fontWeight}:{}),...(style.fontStyle?{fontStyle:style.fontStyle}:{}),...(style.connector?{connectorStyle:Object.freeze({stroke:style.connector.stroke??style.color??appearance.textColor,strokeWidth:(style.connector.strokeWidth??1)/metricScale,dash:Object.freeze((style.connector.dash??[]).map(value=>value/metricScale))})}:{}),...(config.units==='root'||config.resolve||label.rotation!==undefined?{rootAnchor:Object.freeze({x:candidates[label.index]!.anchor.x*view.scale+view.x,y:candidates[label.index]!.anchor.y*view.scale+view.y}),sourceViewId:viewId}:{})});}));
+  const labels:readonly MapLabel[]=Object.freeze(result.value.labels.map(placed=>{
+    const label=metricScale===1?placed:scalePlaced(placed,1/metricScale),style=styles[label.index]!,labelId=variantIds?.get(label.index);
+    const route=routeGuides?.get(label.index),width=label.renderedLines?.[0]?.width;
+    const routePath=route&&width!==undefined&&width<=route.guide.availableWidth
+      ?Object.freeze({path:routeLabelPath(route.guide.points),startOffset:route.guide.startOffset,offset:route.offset})
+      :undefined;
+    return Object.freeze({...label,context:contexts[label.index]!,...(labelId===undefined?{}:{labelId}),...(routePath?{routePath}:{}),...labelColors(contexts[label.index]!,style,appearance),haloWidth:(style.haloWidth??2.8)/metricScale,fontFamily:style.fontFamily??appearance.fontFamily,...(style.fontWeight?{fontWeight:style.fontWeight}:{}),...(style.fontStyle?{fontStyle:style.fontStyle}:{}),...(style.connector?{connectorStyle:Object.freeze({stroke:style.connector.stroke??style.color??appearance.textColor,strokeWidth:(style.connector.strokeWidth??1)/metricScale,dash:Object.freeze((style.connector.dash??[]).map(value=>value/metricScale))})}:{}),...(config.units==='root'||config.resolve||label.rotation!==undefined?{rootAnchor:Object.freeze({x:candidates[label.index]!.anchor.x*view.scale+view.x,y:candidates[label.index]!.anchor.y*view.scale+view.y}),sourceViewId:viewId}:{})});
+  }));
   const planned:MapResult<MapLabelScene>={status:'ok',value:Object.freeze({...result.value,labels,candidateLimitReached:capped})};entries.push({labels:config,view,show,viewId,appearance,result:planned});if(entries.length>4)entries.shift();cache.set(frame,entries);return planned;
 }

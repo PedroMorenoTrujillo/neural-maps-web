@@ -32,7 +32,9 @@ const peripheral = ':is([data-feature],[data-area],[data-tile],[data-marker],[da
 const peripheralInactive = `[data-map-item-dim] ${peripheral}:not([data-map-item-state]):not([data-map-item-passive]):not([data-map-item-paint])`;
 export const mapItemPaintCss = activeStates.map(declarations).join('')
   + `${peripheralInactive}{opacity:calc(var(--nm-item-base-opacity,1)*var(--nm-item-dim-opacity,1))}`
-  + '@media(prefers-reduced-motion:no-preference){[data-map-live-item-states] [data-map-item-paint]{transition:opacity 100ms ease}[data-map-live-item-states] [data-map-item-scaled]{transition:transform 100ms ease}}';
+  + '@media(prefers-reduced-motion:no-preference){[data-map-live-item-states] [data-map-item-paint]:not([data-cluster-motion-key]){transition:opacity 100ms linear}[data-map-live-item-states] [data-map-item-scaled]{transition:transform 100ms linear}}';
+
+export const mapItemStyleMarkup = `<style data-map-item-style="">${mapItemPaintCss}</style>`;
 
 export function mapItemSvgAttributes(frame: MapFrame | undefined, item: MapPaintIdentity & {readonly kind: MapPaintKind}, className?: string): string {
   const rules = getItemPaintRules(itemPaintScope(frame, item.kind, item.layerId ?? ''), item.id, className);
@@ -70,5 +72,5 @@ export function mapItemSvgScene(frame: MapFrame): Readonly<{attributes: string; 
   const inactive = getMapItemPaintScene(frame).inactive;
   // Peripheral legacy glyphs in live views use the same attributes through the mounted owner.
   const dim = appearance.inactiveOpacity;
-  return {attributes: inactive ? ' data-map-item-inactive=""' + (dim === undefined ? '' : ` data-map-item-dim="" style="--nm-item-dim-opacity:${dim}"`) : '', css: `<style data-map-item-style="">${mapItemPaintCss}</style>`};
+  return {attributes: inactive ? ' data-map-item-inactive=""' + (dim === undefined ? '' : ` data-map-item-dim="" style="--nm-item-dim-opacity:${dim}"`) : '', css: mapItemStyleMarkup};
 }
