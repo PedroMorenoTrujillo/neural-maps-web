@@ -1,5 +1,5 @@
 import {getPreparedMapFeature,getPreparedPointAvailability,getPreparedRouteAvailability,prepareSonificationComposition,prepareSonificationTimeline} from '@neural-maps/core';
-import type {CoordinateSpace,MapFeature,MapFrame,MapResult,PointDatum,Position,PreparedAreaLayer,PreparedMap,PreparedRouteLayer,RouteDatum,SonificationComposition,SonificationCompositionOptions,SonificationDatum,SonificationEvent,SonificationInstrument,SonificationMapping,SonificationOptions,SonificationScore,SonificationTimeline,SonificationTrackEvent,SonificationTrackInput,SonificationWaveform,TileDatum} from '@neural-maps/core';
+import type {CoordinateSpace,MapFeature,MapFrame,MapResult,PointDatum,Position,PreparedAreaLayer,PreparedMap,PreparedRouteLayer,PreparedTileLayer,RouteDatum,SonificationComposition,SonificationCompositionOptions,SonificationDatum,SonificationEvent,SonificationInstrument,SonificationMapping,SonificationOptions,SonificationScore,SonificationTimeline,SonificationTrackEvent,SonificationTrackInput,SonificationWaveform,TileDatum} from '@neural-maps/core';
 import type {MapSonificationSpeech} from './sonification-speech.js';
 import type {MapController,MapOptions} from './types.js';
 
@@ -84,9 +84,18 @@ function selectedModel(options:MapOptions,source:Exclude<SonificationSource,{typ
   return options.routeLayers?.find(layer=>layer.id===source.layerId);
 }
 const originalRouteRows=new WeakMap<PreparedRouteLayer,readonly SonificationDatum[]>();
+const originalTileRows=new WeakMap<PreparedTileLayer,readonly SonificationDatum[]>();
 /** Scalar rows only: no source-coordinate copies or new allocation on camera refreshes. */
 function routeRows(model:PreparedRouteLayer):readonly SonificationDatum[]{
   let rows=originalRouteRows.get(model);if(!rows){rows=Object.freeze(model.routes.map(route=>{const flag=getPreparedRouteAvailability(model,route.id);return Object.freeze({id:route.id,name:route.name??route.id,value:flag==='absent'||flag==='null'?null:route.value??null});}));originalRouteRows.set(model,rows);}return rows;
+}
+function tileRows(model:PreparedTileLayer):readonly SonificationDatum[]{
+  let rows=originalTileRows.get(model);
+  if(!rows){
+    rows=Object.freeze(model.data.map(tile=>Object.freeze({id:tile.id,name:tile.name,value:tile.value??null})));
+    originalTileRows.set(model,rows);
+  }
+  return rows;
 }
 const fields=(row:SonificationDatum,sourceIndex:number,availability:ObservationFields['availability']):ObservationFields=>({id:row.id,name:row.name??row.id,value:row.value,sourceIndex,availability});
 function areaSource(frame:MapFrame,data:PreparedMap,model:PreparedAreaLayer):SourceSnapshot{
@@ -117,9 +126,9 @@ function readSource(map:MapController,source:SonificationSource):MapResult<Sourc
     }}};
   }else if(source.type==='tiles'){
     const model=options.tileLayers?.find(layer=>layer.id===layerId);
-    if(model)return {status:'ok',value:{data,frame,model,rows:model.data,observe(row,index){
+    if(model)return {status:'ok',value:{data,frame,model,rows:tileRows(model),observe(row,index){
       const original=model.data[index]!,position=Object.freeze([original.x,original.y] as const);
-      return Object.freeze({...fields(row,index,row.value===null?'null':'value'),type:'tiles',layerId,coordinateSpace:'grid',original,position});
+      return Object.freeze({...fields(row,index,original.value===undefined?'absent':original.value===null?'null':'value'),type:'tiles',layerId,coordinateSpace:'grid',original,position});
     }}};
   }else if(source.type==='routes'){
     const model=options.routeLayers?.find(layer=>layer.id===layerId);

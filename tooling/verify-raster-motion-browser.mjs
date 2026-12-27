@@ -4,6 +4,7 @@ import {build} from 'esbuild';
 import {createServer} from 'node:http';
 import {writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
+import {browserCoverage} from './browser-coverage.mjs';
 
 const {chromium}=await import(process.env.NEURAL_MAPS_PLAYWRIGHT_MODULE??'playwright-core');
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -13,7 +14,8 @@ export {createMapMotion} from '@neural-maps/web/motion';
 export {createDrilldown} from '@neural-maps/web';
 export {prepareMap,prepareRasterLayer,prepareProviderRasterLayer,getRasterProviderInfo} from '@neural-maps/core';
 `},bundle:true,format:'esm',target:'es2022',write:false};
-const sdk=(await build(opts)).outputFiles[0].contents;
+const coverage=browserCoverage(process.env.NEURAL_MAPS_V8_COVERAGE_DIRECTORY);
+const sdk=(await build({...opts,external:coverage?.external})).outputFiles[0].contents;
 const rgba=[
   Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4nGMI7j/2H4QZYAwAWxgKndWyyTMAAAAASUVORK5CYII=','base64'),
   Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4nGNI2Zr7H4QZYAwAV7QKFbwXSxQAAAAASUVORK5CYII=','base64'),
@@ -78,7 +80,7 @@ const server=createServer((req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
   if(path==='/'){
     res.writeHead(200,{'content-type':'text/html'});
-    res.end(html);
+    res.end(coverage?.document(html)??html);
   }else if(path==='/sdk.js'){
     res.writeHead(200,{'content-type':'text/javascript'});
     res.end(sdk);
@@ -117,6 +119,7 @@ try{
   const page=await browser.newPage({viewport:{width:860,height:900},reducedMotion:'no-preference'});
   page.on('pageerror',error=>result.errors.push(error.message));
   page.on('request',req=>{if(!req.url().startsWith(origin+'/'))result.external.push(req.url());});
+  await coverage?.start(page,origin);
   await page.goto(origin);
   await page.waitForFunction(()=>window.ready);
   const active=page.locator('#map image[data-raster-tile]'),fallback=page.locator('#map image[data-raster-fallback-tile]');
@@ -230,6 +233,7 @@ try{
   result.motion.push({cameraDuration:120,easeInOut:true,intermediateFrame:true,exactCamera:true,cleaned:true});
   assert.deepEqual(result.external,[]);
   assert.deepEqual(result.errors,[]);
+  await coverage?.stop(page);await coverage?.write();
   const report=JSON.stringify(result,null,2)+'\n';
   if(process.env.NEURAL_MAPS_RASTER_MOTION_REPORT)await writeFile(process.env.NEURAL_MAPS_RASTER_MOTION_REPORT,report);
   process.stdout.write(report);

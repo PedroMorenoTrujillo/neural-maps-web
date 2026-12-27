@@ -28,6 +28,20 @@ const labels: MapLabelOptions = {
 
 Rules merge in this order: global, item kind, layer, entity `resolve` result. Return `false` from the resolver to hide one entity; return `undefined` to keep its rule. Its `text` override replaces the formatter for that item. Resolver overrides contain values, without nested callbacks. Enable additional item kinds explicitly through `kinds` or `layers`.
 
+Return an array of identified variants to place more than one label on the same source entity.
+
+```ts
+const labels: MapLabelOptions = {
+  kinds: {point: true},
+  resolve: item => item.kind === 'point' ? [
+    {id: 'name', format: '{name}', positions: ['above'], fontSize: 13},
+    {id: 'value', format: '{value}', positions: ['below'], fontSize: 10},
+  ] : undefined,
+};
+```
+
+Each variant inherits the entity's existing rules and uses its own placement alternatives, priority and style. Variants participate independently in collision planning. `MapLabel.labelId` identifies the variant while `label.context.id` preserves the source ID. Each entity can return up to 16 variants with unique IDs, and every candidate counts toward the existing `maxCandidates` budget. Return an empty array to hide the entity's labels.
+
 Structured content uses text runs:
 
 ```ts
@@ -46,6 +60,21 @@ const labels: MapLabelOptions = {
 Each run supports text, font size, font family, normal/bold weight, normal/italic style and hexadecimal color. Content is copied into owned text/tspan primitives and escaped; it does not accept HTML, arbitrary CSS, links or external images. Newlines belong between structured lines. Plain strings still support newlines. Caller objects remain mutable and unfrozen.
 
 Connectors are straight screen-space segments from the original anchor to the nearest edge of the rotated text body. `gap` stops the line before the body; `minLength` suppresses short connectors. An anchor inside the body has no connector. Connector paths and labels use `pointer-events="none"` and retain their original view clipping. Connector lines do not participate in text-body collision tests.
+
+## Text along routes
+
+Enable `routePath` on the route rule to place a single line of text along a visible route or flow.
+
+```ts
+const labels: MapLabelOptions = {
+  kinds: {route: {enabled: true, routePath: {startOffset: 50, offset: -6}}},
+  format: '{name}',
+};
+```
+
+The text follows the longest continuous route fragment in its view. `startOffset` locates the centre of the text as a percentage along that fragment. `offset` adjusts its perpendicular displacement in the selected label units. The route keeps text upright by default, and `keepUpright: false` preserves the route direction. Source geometry and values stay intact.
+
+Labels use the tangent at the anchor for collision planning. A label that is too long for the available path uses straight placement. Multiline labels continue to use their configured ordinary placement. Path guides are bounded to 4,096 segments per route. Live SVG, Angular's initial SVG and SVG or image exports share the same accepted path guide.
 
 Collision planning uses an AABB broad phase and rectangle SAT for rotated bodies. The accepted-label index uses immutable STR blocks with a bounded insertion buffer. Ellipse and polygon fields test body containment, including concave notches, while placement alternatives remain available. Source anchors covered by another view or outside their own field do not create labels in a different view. `allowOutside` allows cropped text; the SVG field still clips its content.
 

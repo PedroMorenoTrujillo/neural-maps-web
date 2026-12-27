@@ -13,7 +13,9 @@ export function colorLegendIndicator(){
  },show(item:MapItemContext|undefined){
   if(!item||!container||!frame||!options||!scene||item.kind==='cluster'||item.kind==='marker'){clear();return;}
   const view=getMapView(frame,item.viewId);if(!view){clear();return;}
-  const kind=item.kind==='region'?'map':item.kind,panel=scene.panels.find(panel=>panel.indicator&&panel.context.kind===kind&&panel.context.layerId===item.layerId);
+  const kind=item.kind==='region'?'map':item.kind,panel=scene.panels.find(panel=>panel.indicator&&(panel.context.axis?
+   (kind==='map'?panel.context.axis.regions:item.layerId!==undefined&&panel.context.axis.layers.includes(item.layerId)):
+   panel.context.kind===kind&&panel.context.layerId===item.layerId));
   if(!panel){clear();return;}
   let value:number|null|undefined,category:string|undefined;
   if(item.kind==='point'||item.kind==='bubble'){

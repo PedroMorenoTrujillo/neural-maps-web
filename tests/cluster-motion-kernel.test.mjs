@@ -4,3 +4,12 @@ test('a real-member split starts target glyphs at its original aggregate and end
 test('merging weights the overlap of original memberships and keeps unrelated layers separate',()=>{const a=glyph('a',['a'],10),b=glyph('b',['b'],30),merged=glyph('group',['a','b'],50),result=matchClusterMotion([a,b],[merged]);assert.equal(result.tracks[0].from.x,20);assert.equal(result.tracks[0].from.alpha,0);const foreign={...a,key:'foreign',point:{...a.point,layerId:'foreign'}};assert.equal(matchClusterMotion([foreign],[merged]).tracks[0].from.x,50);});
 test('rapid reversal rebases the displayed poses, reuses persistent identities and never duplicates an identity',()=>{const a=glyph('group',['a','b'],10),target=[glyph('a',['a'],30),glyph('b',['b'],50)],first=matchClusterMotion([a],target),middle=sampleClusterMotion(first.tracks,.4),second=matchClusterMotion(middle,[a]),rebased=sampleClusterMotion(second.tracks,0);assert.equal(new Set(rebased.map(item=>item.key)).size,rebased.length);for(const item of middle){const next=rebased.find(candidate=>candidate.key===item.key);assert.deepEqual([next.x,next.y,next.radius,next.alpha],[item.x,item.y,item.radius,item.alpha]);}assert.equal(sampleClusterMotion(second.tracks,1).filter(item=>item.alpha>0).length,1);});
 test('glyph and membership work exhaustion report explicit bounded failures without editing source membership arrays',()=>{const old=glyph('old',['a','b'],0),targets=[glyph('a',['a'],1),glyph('b',['b'],2)],before=[...old.point.memberIds];assert.throws(()=>matchClusterMotion([old],targets,2),error=>error instanceof ClusterMotionBudgetError&&error.reason==='glyph-budget');assert.throws(()=>matchClusterMotion([old],targets,10,3),error=>error.reason==='membership-budget');assert.deepEqual(old.point.memberIds,before);});
+
+test('stable memberships do not consume the split/merge budget again on every camera frame',()=>{
+ const stable=glyph('stable',Array.from({length:500},(_,i)=>String(i)),10);
+ const next={...stable,x:20};
+ const result=matchClusterMotion([stable,glyph('pair',['a','b'],30)],[next,glyph('a',['a'],40),glyph('b',['b'],50)],16,30);
+ assert.equal(result.tracks[0].to.x,20);
+ assert.equal(result.tracks[1].from.x,30);
+ assert.equal(result.tracks[2].from.x,30);
+});

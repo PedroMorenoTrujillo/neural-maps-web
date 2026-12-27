@@ -2,13 +2,32 @@ import test from 'node:test';import assert from 'node:assert/strict';import {par
 import {prepareMap,prepareGeoHeatmapLayer,prepareHeatmapGrid,prepareHeatmapLayerGrid,sourceCoordinateToPixel,hitTestArea} from '@neural-maps/core';
 import {createMap} from '../dist/index.js';import {mapSlotPixelTransform} from '../dist/view-registry.js';import {createHeatmapOverlay} from '../dist/heatmap-overlay.js';
 const unwrap=r=>{assert.equal(r.status,'ok',r.diagnostic?.message);return r.value;},source={title:'Original cells',url:'local:',license:'Test',version:'1',attribution:'Original'},cells=[{id:'zero',coordinate:[0,0],value:0},{id:'east',coordinate:[2,0],value:10},{id:'north',coordinate:[0,2],value:20},{id:'northeast',coordinate:[2,2],value:30}],empty=unwrap(prepareMap({type:'FeatureCollection',features:[]},{source})),layer=(options={})=>unwrap(prepareGeoHeatmapLayer(cells,{id:'heat',source,colSize:2,rowSize:2,affectsMapView:true,...options})),png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',fast={yieldControl:async()=>{}},deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve};};
-function setup(t,extra={},sourceLayer=layer()){
- const {document,window}=parseHTML('<html><body><div id="map"></div></body></html>'),map=unwrap(createMap(document.getElementById('map'),empty,{width:64,height:64,projection:'equirectangular',areaLayers:[sourceLayer],...extra})),grid=unwrap(prepareHeatmapLayerGrid(sourceLayer)),create=document.createElement.bind(document),canvases=[];let broken=false;
+function setup(t,extra={},sourceLayer=layer(),base=empty){
+ const {document,window}=parseHTML('<html><body><div id="map"></div></body></html>'),map=unwrap(createMap(document.getElementById('map'),base,{width:64,height:64,projection:'equirectangular',areaLayers:[sourceLayer],...extra})),grid=unwrap(prepareHeatmapLayerGrid(sourceLayer)),create=document.createElement.bind(document),canvases=[];let broken=false;
  document.createElement=tag=>{if(tag!=='canvas')return create(tag);const canvas={width:0,height:0,uploaded:undefined,getContext:()=>({createImageData:(width,height)=>({data:new Uint8ClampedArray(width*height*4)}),putImageData(pixels){canvas.uploaded=pixels.data;}}),toDataURL(){if(broken)throw Error('Canvas encoding failed');return png;}};canvases.push(canvas);return canvas;};
  t.after(()=>{if(!map.isDestroyed())map.destroy();});return {document,window,map,grid,sourceLayer,canvases,setBroken:value=>broken=value};
 }
 test('optional owner hides only source visuals and exports the same ready image before routes/points',async t=>{
  const s=setup(t),group=s.document.querySelector('[data-area-layer="heat"]'),owner=unwrap(createHeatmapOverlay(s.map,s.grid,{layerId:'heat',...fast}));assert.equal(owner.getState().status,'pending');assert.equal(group.style.opacity,'0');assert.throws(()=>s.map.exportSvg(),/HEATMAP_IMAGE_NOT_READY/);unwrap(await owner.whenReady());assert.equal(owner.getState().status,'ready');const image=s.document.querySelector('[data-heatmap-overlay]');assert(image);assert.equal(image.getAttribute('pointer-events'),'none');const geometry=image.parentElement;assert.equal(geometry.getAttribute('data-map-slot-kind'),'area');assert.equal(geometry.getAttribute('data-map-slot-layer'),'heat');assert.equal(group.parentElement,geometry);assert.equal(group.style.opacity,'0');assert.equal(image.getAttribute('transform'),mapSlotPixelTransform(s.map.getFrame(),{kind:'area',layerId:'heat'}));assert.equal(s.map.getFrame().areaLayers[0].features.length,4);const pixel=sourceCoordinateToPixel(s.map.getFrame(),[0,0]);assert.equal(hitTestArea(s.map.getFrame(),pixel.x,pixel.y).feature.id,'zero');assert.equal(unwrap(owner.sample(pixel.x,pixel.y)).value,0);const exported=s.map.exportSvg(),parsed=parseHTML(exported).document;assert.equal(parsed.querySelector('[data-area-layer="heat"]').getAttribute('display'),'none');assert(exported.includes('data-heatmap-interpolation'));assert(exported.indexOf('data-heatmap-interpolation')<exported.indexOf('data-map-routes'));assert(s.canvases.every(canvas=>!canvas.width&&!canvas.height));owner.destroy();assert.equal(group.style.opacity??'','');assert.equal(s.document.querySelector('[data-heatmap-overlay]'),null);assert(!s.map.exportSvg().includes('data-heatmap-interpolation'));assert.equal(owner.getState().status,'destroyed');
+});
+test('source borders stay above the field and export without taking over region picking',async t=>{
+ const base=unwrap(prepareMap({type:'FeatureCollection',features:[{
+  type:'Feature',id:'region',properties:{},geometry:{type:'Polygon',coordinates:[[[-1,-1],[3,-1],[3,3],[-1,3],[-1,-1]]]}
+ }]},{source}));
+ const s=setup(t,{},layer(),base);
+ const owner=unwrap(createHeatmapOverlay(s.map,s.grid,{layerId:'heat',edgeFeather:6,showSourceBorders:true,...fast}));
+ unwrap(await owner.whenReady());
+ const image=s.document.querySelector('[data-heatmap-overlay]');
+ const border=image.nextElementSibling;
+ assert(border.hasAttribute('data-heatmap-source-borders'));
+ assert.equal(border.getAttribute('pointer-events'),'none');
+ assert.equal(border.querySelector('path').getAttribute('fill'),'none');
+ const exported=s.map.exportSvg();
+ assert(exported.indexOf('data-heatmap-source-borders')>exported.indexOf('data-heatmap-interpolation'));
+ unwrap(owner.updateOptions({showSourceBorders:false}));
+ assert.equal(s.document.querySelector('[data-heatmap-source-borders]'),null);
+ assert.equal(s.document.querySelector('[data-heatmap-overlay]'),image);
+ assert(!s.map.exportSvg().includes('data-heatmap-source-borders'));
 });
 test('same-view appearance changes reuse the image and preserve its DOM owner without rerender loops',async t=>{
  const s=setup(t),states=[],owner=unwrap(createHeatmapOverlay(s.map,s.grid,{layerId:'heat',...fast,onState:state=>states.push(state.status)}));unwrap(await owner.whenReady());const image=s.document.querySelector('[data-heatmap-overlay]'),count=s.canvases.length,revision=owner.getState().revision;unwrap(s.map.updateOptions({title:'Updated title',description:'New description'}));assert.equal(owner.getState().status,'ready');assert.equal(owner.getState().revision,revision);assert.equal(s.canvases.length,count);assert(s.document.querySelector('[data-heatmap-overlay]')===image);assert(s.map.exportSvg().includes('Updated title'));assert(states.length<6);

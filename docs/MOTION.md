@@ -7,7 +7,7 @@ import {createMapMotion} from '@neural-maps/web';
 
 const result = createMapMotion(controller, {
   duration: 350,
-  easing: 'easeInOut',
+  easing: 'linear',
   reducedMotion: 'respect'
 });
 if (result.status === 'ok') {
@@ -22,7 +22,7 @@ Camera ticks call `setCamera` or `setInsetCamera`; they never call `update`/`upd
 
 ## Configuration and completion
 
-Defaults are `duration: 300`, `easing: 'easeInOut'`, `maxDuration: 10000`, `maxFrames: 10000`, `reducedMotion: 'respect'` and `controlled: 'reject'`. Durations can be zero and must fit the configured maximum; the maximum cannot exceed 60,000 ms. Frame budgets are positive integers up to 100,000. A stalled or invalid injected clock cannot retain an unlimited frame loop.
+Defaults are `duration: 300`, `easing: 'linear'`, `maxDuration: 10000`, `maxFrames: 10000`, `reducedMotion: 'respect'` and `controlled: 'reject'`. Durations can be zero and must fit the configured maximum; the maximum cannot exceed 60,000 ms. Frame budgets are positive integers up to 100,000. A stalled or invalid injected clock cannot retain an unlimited frame loop.
 
 Built-in easings are `linear`, `easeIn`, `easeOut` and `easeInOut`. A custom function receives normalized intermediate progress and must return a finite value in `[0, 1]`. Start/end states are exact and do not depend on a custom function's endpoint rounding. Camera zoom and pan components interpolate within validated endpoint limits. A target object remains caller-owned and mutable; subsequent mutations do not change the accepted target.
 
@@ -78,10 +78,10 @@ Pass `transition` to `createDrilldown` to fade each level once its source and ca
 const navigation = createDrilldown(controller, {
   root,
   levels,
-  transition: {duration: 240, easing: 'easeOut', reducedMotion: 'respect'},
+  transition: {duration: 240, easing: 'linear', reducedMotion: 'respect'},
 });
 ```
 
 The operation result and breadcrumbs reflect the accepted level immediately. `transition: false` or an omitted option keeps navigation immediate. Loading a missing or invalid level leaves the current source visible. Applications can also create a separate motion owner for explicit camera operations and fades.
 
-Angular consumers can attach the same owner in `mapReady`; static SSR output remains static. Other frameworks use the Web controller directly. This module does not claim geometry morphing, animated data interpolation, animated cluster membership, physical-device smoothness, screen-reader acceptance or complete Highcharts animation parity. The deterministic tests and Chromium loopback fixture cover intermediate frames, exact camera endpoints, opacity restoration and native reduced-motion preference changes. Physical device acceptance remains separate.
+Angular consumers can attach the same owner in `mapReady`; static SSR output remains static. Other frameworks use the Web controller directly. This module does not claim geometry morphing, animated data interpolation, animated cluster membership, physical-device smoothness, screen-reader acceptance. The deterministic tests and Chromium loopback fixture cover intermediate frames, exact camera endpoints, opacity restoration and native reduced-motion preference changes. Physical device acceptance remains separate.

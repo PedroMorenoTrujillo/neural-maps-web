@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {parseHTML} from 'linkedom';
-import {prepareMap,preparePointLayer,createMap} from '../dist/index.js';
+import {prepareAreaLayer,prepareMap,preparePointLayer,prepareRouteLayer,prepareTileLayer,createMap,sourceCoordinateToPixel} from '../dist/index.js';
 import {createMapComposition} from '../dist/composition.js';
 import {createNeuralChartsComposition} from '../dist/charts-composition.js';
 import {exportMapImage} from '../dist/image-export.js';
@@ -8,6 +8,43 @@ function setup(t,extra={}){const {document,window}=parseHTML('<html><body><div i
 test('composition mounts source-based DOM without inventing map identities; mutable payload remains owned by caller',t=>{
  const s=setup(t),payload={a:1},anchor={type:'region',id:'land'},item={id:'mini',anchor,data:payload,label:'<Label>'},owner=unwrap(createMapComposition(s.map,[item,{id:'missing',anchor:{type:'region',id:'nonexistent'},data:null}],{mount:s.mount}));
  assert.equal(owner.getState().originalCount,2);assert.equal(owner.getState().visibleCount,1);assert.equal(owner.getState().items[1].status,'unresolved');const context=s.mounts[0].context;assert.equal(context.source.id,'land');assert.equal(context.source.value,0);assert.equal(context.source.availability,'value');assert.equal(context.source.properties.custom,'kept');assert.equal(context.source.entity,data.features[0]);assert.equal(context.data,payload);assert(!Object.isFrozen(payload));assert(!Object.isFrozen(anchor));anchor.id='mutated';payload.a=2;assert.equal(context.item.anchor.id,'land');assert.equal(context.data.a,2);assert.equal(s.map.getData().features.length,2);assert.equal(s.document.querySelectorAll('[data-feature]').length,2);assert.equal(s.document.querySelector('literal'),null);assert.equal(s.mounts[0].host.getAttribute('aria-label'),'<Label>');owner.destroy();assert.equal(s.destroys.length,1);
+});
+test('area, route and tile compositions carry the original value state and activate the exact source', t => {
+  const areas = unwrap(prepareAreaLayer(data, { id: 'districts', data: [{ featureId: 'land', value: 0 }] }));
+  const routes = unwrap(prepareRouteLayer([
+    { id: 'road', coordinates: [[-4, 1], [4, 1]], value: null },
+    { id: 'missing-value', coordinates: [[-4, 2], [4, 2]] },
+  ], { id: 'roads' }));
+  const tiles = unwrap(prepareTileLayer([{ id: 'cell', x: 0, y: 0, value: 0 }], { id: 'tiles', source }));
+  const s = setup(t, { areaLayers: [areas], routeLayers: [routes], tileLayers: [tiles] });
+  const cases = [
+    [{ type: 'area', layerId: 'districts', id: 'land' }, 0, 'value'],
+    [{ type: 'route', layerId: 'roads', id: 'road' }, null, 'null'],
+    [{ type: 'route', layerId: 'roads', id: 'missing-value' }, undefined, 'absent'],
+    [{ type: 'tile', layerId: 'tiles', id: 'cell' }, 0, 'value'],
+  ];
+  const items = cases.map(([anchor], index) => ({ id: 'composition-' + index, anchor, data: null }));
+  const owner = unwrap(createMapComposition(s.map, items, { mount: s.mount }));
+  assert.equal(owner.getState().visibleCount, 4);
+  for (const [index, [anchor, value, availability]] of cases.entries()) {
+    const context = s.mounts[index].context;
+    assert.equal(context.source.id, anchor.id);
+    assert.equal(context.source.kind, anchor.type);
+    assert.equal(context.source.layerId, anchor.layerId);
+    assert.equal(context.source.value, value);
+    assert.equal(context.source.availability, availability);
+    const activation = unwrap(context.activateSource());
+    assert.equal(activation.id, anchor.id);
+    assert.equal(activation.sourceValue, value);
+  }
+  unwrap(s.map.setLayerVisibility('roads', false));
+  assert.equal(owner.getState().visibleCount, 2);
+  assert.deepEqual(owner.getState().items.filter(item => item.status === 'unresolved').map(item => item.id),
+    ['composition-1', 'composition-2']);
+  unwrap(s.map.setLayerVisibility('roads', true));
+  assert.equal(owner.getState().visibleCount, 4);
+  owner.destroy();
+  assert.equal(s.document.querySelectorAll('[data-map-composition]').length, 0);
 });
 test('camera/projection renders preserve foreignObject host/controller while coordinates follow Core',t=>{
  const s=setup(t),owner=unwrap(createMapComposition(s.map,[{id:'city-chart',anchor:{type:'point',layerId:'cities',id:'city'},data:null,width:60,height:40}],{mount:s.mount})),node=s.document.querySelector('[data-map-composition]'),host=s.mounts[0].host,previous=Number(node.getAttribute('x'));
@@ -41,6 +78,60 @@ test('Neural Charts injection uses its real four-argument contract and skips cha
  const createChart=(element,data,options,mount)=>{calls.push({element,data,options,mount});const card=s.document.createElement('section');card.setAttribute('data-nc-web','');card.style.padding='20px';element.append(card);return {status:'ok',value:{update(data,options){updates.push({data,options});return {status:'ok',value:1};},destroy(){destroyed.push(mount.instanceId);}}};};
  let resolved=0;const owner=unwrap(createNeuralChartsComposition(s.map,createChart,[{id:'mini',anchor:{type:'region',id:'land'},data:payload,width:90,height:70}],{resolve:context=>{resolved++;return {data:context.data,options:{legend:{visible:false}},mount:{instanceId:'mini-map-chart'}};}}));assert.equal(calls.length,1);assert(Math.abs(calls[0].options.width-90*160/70)<1e-10);assert.equal(calls[0].options.height,160);assert.equal(calls[0].element.style.transform,'scale(0.4375)');assert.equal(calls[0].element.querySelector('[data-nc-web]').style.padding,'0');assert.equal(calls[0].data,payload);
  unwrap(s.map.updateOptions({camera:{zoom:1,panX:5,panY:0}}));assert.equal(resolved,1);assert.equal(updates.length,0);unwrap(s.map.updateOptions({data:[{featureId:'land',value:5}]}));assert.equal(resolved,2);assert.equal(updates.length,1);unwrap(owner.setItems([{id:'mini',anchor:{type:'region',id:'land'},data:payload,label:'Changed'}]));assert.equal(resolved,3);s.map.destroy();assert.deepEqual(destroyed,['mini-map-chart']);
+});
+test('a composed chart forwards original activation and synchronizes its hovered source without echoing duplicate points', t => {
+  const selections = [];
+  const s = setup(t, { pointLayers: [], onSelect: feature => selections.push(feature?.id) });
+  const chartEvents = [];
+  const received = [];
+  const emitted = [];
+  let settings;
+  let chartSync;
+  let detachments = 0;
+  const point = { seriesId: 'mini-series', pointId: 'land-value' };
+  const external = { join() { return { emit: value => emitted.push(value), leave() { detachments += 1; } }; } };
+  const onPointActivate = event => chartEvents.push(event);
+  const createChart = (_element, _data, _options, mount) => {
+    settings = mount;
+    const channel = mount.synchronization.join(value => received.push(value));
+    chartSync = channel;
+    return { status: 'ok', value: {
+      update() { return { status: 'ok', value: 1 }; },
+      destroy() { channel.leave(); },
+    } };
+  };
+  const owner = unwrap(createNeuralChartsComposition(s.map, createChart, [
+    { id: 'mini', anchor: { type: 'region', id: 'land' }, data: null },
+  ], {
+    resolve: context => ({
+      data: context.data, options: {}, mount: {
+        instanceId: 'linked-mini', synchronization: external, onPointActivate,
+      },
+    }),
+    sourceInteraction: { activate: true, activePoint: () => ({ ...point }) },
+  }));
+  const event = { id: point, source: 'pointer' };
+  settings.onPointActivate(event);
+  assert.deepEqual(selections, ['land']);
+  assert.deepEqual(chartEvents, [event]);
+  const active = { id: point, key: JSON.stringify(['mini-series', 'land-value']) };
+  chartSync.emit(active);
+  assert.deepEqual(emitted, [active]);
+  const surface = s.document.querySelector('.nm-map-surface');
+  const target = s.document.querySelector('[data-feature="land"]');
+  const center = sourceCoordinateToPixel(s.map.getFrame(), [0, 0]);
+  const pointer = (type, destination) => {
+    const event = new s.window.Event(type, { bubbles: true });
+    Object.assign(event, { pointerType: 'mouse', clientX: center.x, clientY: center.y });
+    destination.dispatchEvent(event);
+  };
+  pointer('pointermove', target);
+  pointer('pointermove', target);
+  assert.deepEqual(received, [active]);
+  pointer('pointerleave', surface);
+  assert.deepEqual(received, [active, undefined]);
+  owner.destroy();
+  assert.equal(detachments, 1);
 });
 test('changed Charts mount callbacks remount their owner instead of silently keeping stale capabilities',t=>{
  const s=setup(t),calls=[],destroyed=[];let callback=()=>1;const first=callback,owner=unwrap(createNeuralChartsComposition(s.map,(element,data,options,mount)=>{calls.push(mount);return {status:'ok',value:{update(){return {status:'ok',value:1};},destroy(){destroyed.push(mount);}}};},[{id:'mini',anchor:{type:'region',id:'land'},data:null}],{resolve:()=>({data:{type:'pie',data:[]},options:{},mount:{instanceId:'mini',onPointActivate:callback}})}));callback=()=>2;unwrap(s.map.updateOptions({data:[{featureId:'land',value:3}]}));assert.equal(calls.length,2);assert.equal(calls[0].onPointActivate,first);assert.equal(calls[1].onPointActivate,callback);assert.equal(destroyed.length,1);owner.destroy();assert.equal(destroyed.length,2);
@@ -193,5 +284,82 @@ test('connector styles are bounded snapshots and invalid replacements leave the 
  }
  assert.equal(reads,0);
  unwrap(owner.setItems([{...item,connector:false}]));
+ assert.equal(s.document.querySelector('[data-map-composition-connector]'),null);
+});
+
+test('stable chart order does not detach focusable hosts during a redraw',t=>{
+  const s=setup(t);
+  const items=['land','island'].map(id=>({id,anchor:{type:'region',id},data:null}));
+  const owner=unwrap(createMapComposition(s.map,items,{mount:s.mount}));
+  const group=s.document.querySelector('[data-map-composition-owner]');
+  const append=group.append.bind(group);
+  let moves=0;
+  group.append=(...nodes)=>{moves+=nodes.length;append(...nodes);};
+  unwrap(owner.setItems(items));
+  assert.equal(moves,0);
+  unwrap(owner.setItems([...items].reverse()));
+  assert.deepEqual([...group.querySelectorAll('[data-map-composition]')].map(n=>n.getAttribute('data-map-composition')),['island','land']);
+  assert.equal(s.mounts.length,2);
+});
+
+test('opt-in margins constrain the rectangle and exported leader without pinning hidden anchors',t=>{
+ const s=setup(t),{width}=s.map.getFrame();
+ const item={id:'constrained',anchor:{type:'pixel',x:width-140,y:65},width:80,height:70,
+   offset:{x:140,y:-55},edgePadding:12,data:null,connector:{}};
+ const owner=unwrap(createMapComposition(s.map,[item],{mount:()=>({update(){},destroy(){},exportSvg:()=>vectorSvg})}));
+ const node=s.document.querySelector('[data-map-composition]'),line=s.document.querySelector('[data-map-composition-connector]');
+ assert.equal(+node.getAttribute('x'),width-92);
+ assert.equal(+node.getAttribute('y'),12);
+ assert.equal(+line.getAttribute('x2'),width-92);
+ assert.equal(parseHTML(unwrap(owner.exportSvg())).document.querySelector('[data-map-composition-connector]').getAttribute('y2'),line.getAttribute('y2'));
+ for(const edgePadding of [-1,Infinity,NaN])assert.equal(owner.setItems([{...item,edgePadding}]).status,'invalid');
+ unwrap(owner.setItems([{...item,anchor:{...item.anchor,x:width+10}}]));
+ assert.equal(owner.getState().visibleCount,0);
+ assert.equal(node.getAttribute('display'),'none');
+ assert(!unwrap(owner.exportSvg()).includes('data-map-composition-export'));
+ unwrap(owner.setItems([{...item,edgePadding:undefined}]));
+ assert.equal(+node.getAttribute('y'),-25);
+ assert.equal(node.getAttribute('display'),null);
+});
+test('compact square radial charts fit the centered SVG, preserving full card mode',t=>{
+ const s=setup(t),items=[{id:'plot',anchor:{type:'pixel',x:60,y:60},data:{type:'donut'},width:70,height:70}];
+ let surface,legend=false;
+ const createChart=(element,data,options)=>{
+   surface=element;
+   assert.equal(options.width,320);
+   const card=s.document.createElement('section'),plot=s.document.createElementNS('http://www.w3.org/2000/svg','svg');
+   card.setAttribute('data-nc-web','');
+   plot.setAttribute('viewBox','0 0 280 280');
+   Object.defineProperty(plot,'viewBox',{value:{baseVal:{width:280,height:280}}});
+   plot.style.width='280px';
+   card.append(plot);element.append(card);
+   return {status:'ok',value:{update:()=>({status:'ok'}),destroy(){}}};
+ };
+ const owner=unwrap(createNeuralChartsComposition(s.map,createChart,items,{resolve:context=>({data:context.data,options:{legend:{visible:legend}},mount:{instanceId:'test'}})}));
+ assert.equal(surface.style.transform,'scale(0.25)');
+ assert.equal(surface.style.left,'-5px');
+ assert.equal(surface.style.top,'0px');
+ legend=true;unwrap(owner.setItems(items));
+ assert.equal(surface.style.transform,'scale(0.4375)');
+});
+
+test('radial leaders meet the painted circumference in the live map and SVG, including a clamped position',t=>{
+ const s=setup(t),{width}=s.map.getFrame(),item={id:'circle',data:null,anchor:{type:'pixel',x:width-140,y:150},
+   width:96,height:96,edgePadding:8,offset:{x:130,y:-80},connector:{}};
+ let radius=39;
+ const owner=unwrap(createMapComposition(s.map,[item],{mount:()=>({get connectorRadius(){return radius;},update(){},destroy(){},exportSvg:()=>vectorSvg})}));
+ const verify=()=>{
+   const node=s.document.querySelector('[data-map-composition]'),cx=+node.getAttribute('x')+48,cy=+node.getAttribute('y')+48;
+   for(const doc of [s.document,parseHTML(unwrap(owner.exportSvg())).document]){
+     const line=doc.querySelector('[data-map-composition-connector]');
+     assert.equal(+line.getAttribute('x1'),item.anchor.x);
+     assert.equal(+line.getAttribute('y1'),item.anchor.y);
+     const dx=+line.getAttribute('x2')-cx,dy=+line.getAttribute('y2')-cy;
+     assert(Math.abs(Math.hypot(dx,dy)-radius)<1e-8);
+     assert(Math.abs(dx*(item.anchor.y-cy)-dy*(item.anchor.x-cx))<1e-8);
+   }
+ };
+ verify();radius=26;unwrap(owner.refresh());verify();
+ unwrap(owner.setItems([{...item,offset:{x:10,y:15}}]));
  assert.equal(s.document.querySelector('[data-map-composition-connector]'),null);
 });

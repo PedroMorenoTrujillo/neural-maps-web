@@ -5,7 +5,9 @@ import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {createServer} from 'node:http';import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';import {tooltipBrowserSdk} from './tooltip-browser-sdk.mjs';
+import {browserCoverage} from './browser-coverage.mjs';
 const {chromium}=await import(process.env.NEURAL_MAPS_PLAYWRIGHT_MODULE??'playwright-core');
+const coverage=browserCoverage(process.env.NEURAL_MAPS_V8_COVERAGE_DIRECTORY);
 const directory=await mkdtemp(join(tmpdir(),'neural-tooltip-browser-')),results=[],errors=[],external=[];
 const reportPath=process.env.NEURAL_MAPS_TOOLTIP_BROWSER_REPORT??fileURLToPath(new URL('../artifacts/tooltip-browser-verification.json',import.meta.url));
 let browser,server;
@@ -52,12 +54,14 @@ async function singleDesktop(page){
  await page.evaluate(()=>{ok(map.updateOptions({hiddenLayers:[]}));});
 }
 try{
- const {bundle,entryMode}=await tooltipBrowserSdk(directory);
- server=createServer((request,response)=>{if(request.url==='/'){response.setHeader('Content-Type','text/html');response.end(html);}else if(request.url==='/sdk.js'){response.setHeader('Content-Type','text/javascript');response.end(bundle);}else response.writeHead(404).end();});
+ const {bundle,entryMode}=await tooltipBrowserSdk(directory,coverage);
+ server=createServer((request,response)=>{if(request.url==='/'){response.setHeader('Content-Type','text/html');response.end(coverage?.document(html)??html);}else if(request.url==='/sdk.js'){response.setHeader('Content-Type','text/javascript');response.end(bundle);}else response.writeHead(404).end();});
  await new Promise((yes,no)=>{server.once('error',no);server.listen(0,'127.0.0.1',yes)});const origin='http://127.0.0.1:'+server.address().port;
  browser=await chromium.launch({headless:true,...(process.env.NEURAL_MAPS_CHROMIUM_PATH?{executablePath:process.env.NEURAL_MAPS_CHROMIUM_PATH}:{}),args:['--no-sandbox','--disable-dev-shm-usage','--enable-unsafe-swiftshader']});
  const observe=page=>{page.on('pageerror',error=>errors.push(error.message));page.on('request',request=>{if(/^https?:/.test(request.url())&&!request.url().startsWith(origin+'/'))external.push(request.url());});};
- const context=await browser.newContext({viewport:{width:1000,height:900}}),page=await context.newPage();observe(page);await page.goto(origin);await page.waitForFunction(()=>window.ready);await page.evaluate(()=>scrollTo(0,240));assert.equal(await page.evaluate(()=>scrollY),240);
+ const context=await browser.newContext({viewport:{width:1000,height:900}}),page=await context.newPage();observe(page);
+ await coverage?.start(page,origin);
+ await page.goto(origin);await page.waitForFunction(()=>window.ready);await page.evaluate(()=>scrollTo(0,240));assert.equal(await page.evaluate(()=>scrollY),240);
  for(const view of ['main','inset']){
   await page.evaluate(()=>ok(map.updateOptions({tooltip:{position:'point',formatter:()=>({title:'Stable tooltip',lines:['Bounded placement']})}})));
   const anchored=await pointer(page,view,-8),same=await pointer(page,view,8);close(same.x,anchored.x);close(same.y,anchored.y);await inBounds(page);
@@ -103,8 +107,12 @@ try{
   await page.evaluate(()=>ok(map.setLayerVisibility('absent',false)));await pointer(page,view);await assertShared(page,view,['null','zero'],false);await page.evaluate(()=>ok(map.setLayerVisibility('absent',true)));
   results.push({sharedMouseFocus:view,oneOwningView:true,complete,truncatedAt2:true,hiddenLayer:true});
  }
- assert(await page.evaluate(()=>originalsIntact()));await page.evaluate(()=>map.destroy());assert.equal(await page.locator('.nm-map,[role="tooltip"]').count(),0);await context.close();
- const phoneContext=await browser.newContext({viewport:{width:390,height:900},deviceScaleFactor:3,isMobile:true,hasTouch:true}),phone=await phoneContext.newPage();observe(phone);await phone.goto(origin);await phone.waitForFunction(()=>window.ready);await phone.evaluate(()=>{scrollTo(0,300);enableShared(3)});assert.equal(await phone.evaluate(()=>scrollY),300);const cdp=await phoneContext.newCDPSession(phone);
+ assert(await page.evaluate(()=>originalsIntact()));await page.evaluate(()=>map.destroy());assert.equal(await page.locator('.nm-map,[role="tooltip"]').count(),0);
+ await coverage?.stop(page);
+ await context.close();
+ const phoneContext=await browser.newContext({viewport:{width:390,height:900},deviceScaleFactor:3,isMobile:true,hasTouch:true}),phone=await phoneContext.newPage();observe(phone);
+ await coverage?.start(phone,origin);
+ await phone.goto(origin);await phone.waitForFunction(()=>window.ready);await phone.evaluate(()=>{scrollTo(0,300);enableShared(3)});assert.equal(await phone.evaluate(()=>scrollY),300);const cdp=await phoneContext.newCDPSession(phone);
  for(const view of ['main','inset']){
   const at=await point(phone,view);await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:at.x,y:at.y,id:1}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await tooltipBox(phone);await assertShared(phone,view,['absent','null','zero'],false);await inBounds(phone);
   await phone.keyboard.press('Escape');await phone.locator('[role="tooltip"]').waitFor({state:'hidden'});assert.equal(await phone.locator('[aria-describedby]').count(),0);results.push({sharedCdpTap:view,dpr:3,viewport:390,scroll:true,oneOwningView:true,escapeCleanup:true});
@@ -113,7 +121,10 @@ try{
   await phone.waitForTimeout(450);await phone.evaluate(kind=>enableSingle(kind),kind);const at=await point(phone,view);await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:at.x,y:at.y,id:1}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await tooltipBox(phone);await assertSingle(phone,view,kind,'CDP tap');
   await phone.waitForTimeout(450);await phone.evaluate(kind=>enableSingle(kind,true),kind);await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:at.x,y:at.y,id:1}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await tooltipBox(phone);const text=await phone.locator('[role="tooltip"]').textContent();assert(text.includes(kind==='zero'?' · 0':kind==='null'?'Sin datos (null)':'Sin valor'),text);await phone.keyboard.press('Escape');assert.equal(await phone.locator('[aria-describedby]').count(),0);results.push({singleCdpTap:view,state:kind,formatter:true,onHover:true,defaultText:text,escapeCleanup:true});
  }
- assert(await phone.evaluate(()=>originalsIntact()));assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth),390);await phone.evaluate(()=>map.destroy());assert.equal(await phone.locator('.nm-map,[role="tooltip"]').count(),0);await phoneContext.close();
+ assert(await phone.evaluate(()=>originalsIntact()));assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth),390);await phone.evaluate(()=>map.destroy());assert.equal(await phone.locator('.nm-map,[role="tooltip"]').count(),0);
+ await coverage?.stop(phone);
+ await coverage?.write();
+ await phoneContext.close();
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await mkdir(new URL('../artifacts/',import.meta.url),{recursive:true});
  const report={schema:'neural-maps-tooltip-browser/1',browser:browser.version(),entryMode,sdkSha256:createHash('sha256').update(bundle).digest('hex'),sourceLabel:process.env.NEURAL_MAPS_TOOLTIP_SOURCE_LABEL??null,results,errors,externalRequests:external,limits:'Authored synthetic shapes and observations; Chromium headless, CDP-emulated touch and DPR3. No physical-mobile, other-browser or assistive-technology certification. Single points verify zero/null/absence in mouse, focus, keyboard and CDP tap contexts, including default text and onHover. Other tooltip timing/portal/split options and all aggregate variants are outside this fixture.'};await writeFile(reportPath,JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));
 }finally{await browser?.close();if(server)await new Promise(yes=>server.close(yes));await rm(directory,{recursive:true,force:true});}

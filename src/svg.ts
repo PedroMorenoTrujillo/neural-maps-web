@@ -2,7 +2,7 @@ import {validateHiddenColorClassOption} from './color-class-visibility.js';
 import {validateLayerOrderInput} from './layer-order-input.js';
 import {isPointImageResources} from './point-image-resources.js';
 import {serializePointImageGlyph} from './point-image-svg.js';
-import {cameraForView,getPreparedPointAvailability,getPreparedRouteAvailability,getVisiblePointAt,planMap,pointSymbolPath,isPreparedPointImage,pixelToSourceCoordinate,withInsetCamera,withMapCamera} from '@neural-maps/core';
+import {cameraForView,getPreparedPointAvailability,getPreparedRouteAvailability,getVisiblePointAt,planMap,pointSymbolPath,isPreparedPointImage,pixelToSourceCoordinate,visitPointLayer,withInsetCamera,withMapCamera} from '@neural-maps/core';
 import type {MapFrame,MapResult,PreparedMap,MapRegion,PlannedPoint,MapInsetFrame,MapStackEntry} from '@neural-maps/core';
 import type {MapOptions} from './types.js';
 import {planMapPatterns,getFrameMapPatterns,getFramePatternFill,prepareMapPatterns,getPatternFill,serializePatternDefinitions} from './patterns.js';
@@ -11,6 +11,7 @@ import {getMapLabels,validateLabels,planMapLabels} from './labels.js';
 import {validateTooltip} from './tooltip.js';
 import {validateMapInteraction} from './interaction.js';
 import {escapeXml} from './xml.js';
+import {getMapItemAppearance} from './item-appearance.js';
 import {originalRouteAvailability} from './items.js';
 export {escapeXml} from './xml.js';
 import {getColorLegends,validateColorLegend,mapColorScale} from './color-legends.js';
@@ -78,7 +79,7 @@ function retainedCamera(previous:MapFrame,next:MapFrame):MapFrame['camera']|unde
 export function planWebMapUpdate(data:PreparedMap,options:MapOptions,width:number,previous?:Readonly<{main?:MapFrame;insets:ReadonlyMap<string,MapFrame>}>):MapResult<MapFrame>{
   const appearance=validateWebMapOptions(options);if(appearance.status==='invalid')return appearance;
   const measurements=getPlanningMapData(options.data);if(measurements.status==='invalid')return measurements;
-  let result=planMap(data,{layerOrder:options.layerOrder,viewBounds:options.viewBounds,insets:options.insets?.map(view=>({...view,background:view.background??appearance.value.surface,borderColor:view.borderColor??appearance.value.borderColor})),padding:appearance.value.spacing,regionVisibility:options.regionVisibility,hiddenColorClasses:options.hiddenColorClasses,width:options.width??width,height:options.height??460,projection:options.projection??(data.coordinateSpace==='planar'?'planar':'equalEarth'),...(options.hiddenLayers?{hiddenLayers:options.hiddenLayers}:{}),...(options.zoomLimits?{zoomLimits:options.zoomLimits}:{}),...(options.camera?{camera:options.camera}:{}),...(measurements.value?{data:measurements.value}:{}),...(options.markers?{markers:options.markers}:{}),...(options.rasterLayers?{rasterLayers:options.rasterLayers}:{}),...(options.tileLayers?{tileLayers:options.tileLayers}:{}),...(options.areaLayers?{areaLayers:options.areaLayers}:{}),...(options.pointLayers?{pointLayers:options.pointLayers}:{}),...(options.routeLayers?{routeLayers:options.routeLayers}:{}),...(options.colors?{colors:options.colors}:{}),colorScale:mapColorScale(options)});
+  let result=planMap(data,{...(options.colorAxes?{colorAxes:options.colorAxes}:{}),regionNames:options.regionNames,layerOrder:options.layerOrder,viewBounds:options.viewBounds,viewGeometry:options.viewGeometry,insets:options.insets?.map(view=>({...view,background:view.background??appearance.value.surface,borderColor:view.borderColor??appearance.value.borderColor})),padding:appearance.value.spacing,regionVisibility:options.regionVisibility,hiddenColorClasses:options.hiddenColorClasses,width:options.width??width,height:options.height??460,projection:options.projection??(data.coordinateSpace==='planar'?'planar':'equalEarth'),...(options.hiddenLayers?{hiddenLayers:options.hiddenLayers}:{}),...(options.zoomLimits?{zoomLimits:options.zoomLimits}:{}),...(options.camera?{camera:options.camera}:{}),...(measurements.value?{data:measurements.value}:{}),...(options.markers?{markers:options.markers}:{}),...(options.rasterLayers?{rasterLayers:options.rasterLayers}:{}),...(options.tileLayers?{tileLayers:options.tileLayers}:{}),...(options.areaLayers?{areaLayers:options.areaLayers}:{}),...(options.pointLayers?{pointLayers:options.pointLayers}:{}),...(options.routeLayers?{routeLayers:options.routeLayers}:{}),...(options.colors?{colors:options.colors}:{}),colorScale:mapColorScale(options)});
   if(result.status==='invalid')return result;
   if(previous?.main){
     const camera=retainedCamera(previous.main,result.value);
@@ -97,10 +98,38 @@ export function planWebMapUpdate(data:PreparedMap,options:MapOptions,width:numbe
   if(options.pointRenderer==='svg')try{checkVectorPoints([result.value,...result.value.insets.map(view=>view.frame)].reduce((count,view)=>count+view.markers.length+view.pointLayers.reduce((n,layer)=>n+layer.drawCount,0),0));}catch(error){if(error instanceof MapRenderError)return {status:'invalid',diagnostic:error.diagnostic};throw error;}bindMapAppearance(result.value,appearance.value);const patterns=planMapPatterns(result.value,options.patterns);if(patterns.status==='invalid')return patterns;const bubbles=getBubbleLegends(result.value,options);if(bubbles.status==='invalid')return bubbles;const annotations=getMapAnnotations(result.value,options);if(annotations.status==='invalid')return annotations;const colorLegends=getColorLegends(result.value,options);if(colorLegends.status==='invalid')return colorLegends;const labels=planMapLabels(result.value,options);if(labels.status==='invalid')return labels;if(options.itemAppearance){bindMapItemAppearance(result.value,options);bindMapItemPaintScene(result.value,nativeMapPaintSelections(result.value,options.selectedId,options.selectedArea),undefined,options);}return result;
 }
 const e=escapeXml;
+export function circlePointMarkup(layer:string,id:string,name:string,value:number|null,transform:string,radius:number,color:string,opacity:number,stroke:string,strokeWidth:number,className?:string):string{
+  const title=e(name);
+  return `<g data-point="${e(id)}" data-layer="${layer}"${className===undefined?'':` class="${e(className)}"`} role="button" tabindex="0" aria-label="${title}" transform="${transform}"><circle r="${radius}" fill="${color}" fill-opacity="${opacity}" stroke="${stroke}" stroke-width="${strokeWidth}"/><title>${title}${value===null?'':' · '+e(value)}</title></g>`;
+}
 function boundedFragments<T>(items:readonly T[],serialize:(item:T)=>string):string{const output=new SvgBuilder();for(const item of items)output.append(serialize(item));return output.finish();}
 function patternFill(frame:MapFrame|undefined,options:MapOptions,item:MapPatternContext,namespace:string,color:string):string{
   const prepared=frame?undefined:prepareMapPatterns(options.patterns);if(prepared?.status==='invalid')throw Error(prepared.diagnostic.code+': '+prepared.diagnostic.message);
   const result=frame?getFramePatternFill(frame,item,namespace,color):getPatternFill(prepared!.value,item,namespace,color);if(result.status==='invalid')throw Error(result.diagnostic.code+': '+result.diagnostic.message);return result.value;
+}
+/** Draw filtered countries from the original projection without restoring hit targets or values. */
+function serializeClassContext(region:MapRegion,frame:MapFrame,options:MapOptions):string{
+  if(!region.path)return '';
+  const theme=getFrameMapAppearance(frame,options);
+  const style=resolveRegionStyle({id:region.id,color:theme.borderColor},theme,'normal','area');
+  const fill=style.fill==='none'?'none':theme.borderColor===style.stroke?theme.background:theme.borderColor;
+  const boundary=region.boundaryPath;
+  const shape=(d:string,face:string,stroke:string)=>'<path d="'+d+'" '+regionStyleAttributes(style,'area',face,stroke,boundary!==undefined)+' fill-rule="evenodd" vector-effect="non-scaling-stroke"/>';
+  return '<g data-region-context="'+e(region.id)+'" pointer-events="none" aria-hidden="true">'+
+    shape(region.path,fill,boundary===undefined?style.stroke:'none')+
+    (boundary?shape(boundary,'none',style.stroke):'')+'</g>';
+}
+
+function serializeSourceRegions(frame:MapFrame,options:MapOptions,selectedId:string|null|undefined,namespace:string,viewId:string):string{
+  const output=new SvgBuilder();
+  for(let index=0;index<frame.baseFeatures.length;index++){
+    const feature=frame.baseFeatures[index]!;
+    if(feature.classHidden){
+      const region=frame.layout.features[index];
+      if(region?.id===feature.id)output.append(serializeClassContext(region,frame,options));
+    }else output.append(serializeRegion(feature,options,selectedId,namespace,viewId,frame));
+  }
+  return output.finish();
 }
 export function serializeRegion(f:MapRegion,options:MapOptions,selectedId?:string|null,namespace='nm-standalone',viewId='main',frame?:MapFrame):string{
   if(!f.path&&!f.linePath&&!f.points.length)return '';const appearance=frame?getFrameMapAppearance(frame,options):(()=>{const result=resolveMapAppearance(options);if(result.status==='invalid')throw Error(result.diagnostic.message);return result.value;})(),value=f.value===null?'Sin datos':options.formatValue?.(f.value)??String(f.value),state=f.id===selectedId?'selected':'normal',context:MapPatternContext={kind:'region',id:f.id,name:f.name,value:f.value,viewId};
@@ -108,11 +137,17 @@ export function serializeRegion(f:MapRegion,options:MapOptions,selectedId?:strin
   function attributes(geometry:'area'|'line'|'point',part?:'fill'|'boundary'){const style=resolveRegionStyle(f,appearance,state,geometry),fill=part==='boundary'?'none':style.fill==='none'?'none':patternFill(frame,options,context,namespace,style.fill),stroke=part==='fill'?'none':geometry==='line'&&style.stroke!=='none'?patternFill(frame,options,context,namespace,style.stroke):style.stroke;return regionStyleAttributes(style,geometry,fill,stroke,part==='boundary',itemOpacityVariable(frame,style.opacity))+peripheralItemState(frame,context);}
   return (f.path?`<path data-feature="${e(f.id)}" d="${f.path}" ${boundary!==undefined?'data-region-fill="" ':''}${attributes('area',boundary!==undefined?'fill':undefined)} fill-rule="evenodd" vector-effect="non-scaling-stroke"><title>${e(f.name)} · ${e(value)}</title></path>`:'')+(boundary?`<path data-feature="${e(f.id)}" data-region-boundary="" d="${boundary}" ${attributes('area','boundary')} pointer-events="none" aria-hidden="true" vector-effect="non-scaling-stroke"/>`:'')+(f.linePath?`<path data-feature="${e(f.id)}" d="${f.linePath}" ${attributes('line')} vector-effect="non-scaling-stroke"><title>${e(f.name)}</title></path>`:'')+f.points.map(p=>`<circle data-feature="${e(f.id)}" cx="${p.x}" cy="${p.y}" r="3" ${attributes('point')}><title>${e(f.name)}</title></circle>`).join('');
 }
-export function serializeLabels(frame:MapFrame,options:MapOptions,viewId='main'):string{
+export function serializeLabels(frame:MapFrame,options:MapOptions,viewId='main',namespace=svgNamespace()):string{
   const result=getMapLabels(frame,undefined,viewId);if(result.status==='invalid')throw Error(result.diagnostic.code+': '+result.diagnostic.message);
   return result.value.labels.map(label=>{
+    if(label.routePath){
+      const guide=namespace+'-label-path-'+label.index,first=label.renderedLines?.[0];
+      const text=first?first.runs.map(run=>`<tspan font-size="${run.fontSize}"${run.fontFamily?` font-family="${e(run.fontFamily)}"`:''}${run.fontWeight?` font-weight="${run.fontWeight}"`:''}${run.fontStyle?` font-style="${run.fontStyle}"`:''}${run.color?` fill="${run.color}"`:''}>${e(run.text)}</tspan>`).join(''):e(label.text);
+      return `<defs><path data-map-label-guide="" id="${e(guide)}" d="${label.routePath.path}"/></defs><text data-map-label="${e(label.id)}" data-map-route-label="" dy="${label.routePath.offset}" text-anchor="middle" dominant-baseline="middle" fill="${e(label.color)}" stroke="${e(label.haloColor)}" stroke-width="${label.haloWidth}" paint-order="stroke" font-family="${e(label.fontFamily)}" font-size="${label.fontSize}" pointer-events="none"><textPath href="#${e(guide)}" startOffset="${label.routePath.startOffset}%">${text}</textPath></text>`;
+    }
     const connector=label.connectorLine&&label.connectorStyle?`<path data-map-label-connector="${e(label.id)}" d="M${label.connectorLine.map(p=>p.x+','+p.y).join('L')}" fill="none" stroke="${label.connectorStyle.stroke}" stroke-width="${label.connectorStyle.strokeWidth}"${label.connectorStyle.dash.length?` stroke-dasharray="${label.connectorStyle.dash.join(' ')}"`:''} pointer-events="none" aria-hidden="true"/>`:'';
-    const lines=label.renderedLines?label.renderedLines.flatMap(line=>line.runs.map(run=>`<tspan x="${run.x}" y="${run.y}" text-anchor="start" font-size="${run.fontSize}"${run.fontFamily?` font-family="${e(run.fontFamily)}"`:''}${run.fontWeight?` font-weight="${run.fontWeight}"`:''}${run.fontStyle?` font-style="${run.fontStyle}"`:''}${run.color?` fill="${run.color}"`:''}>${e(run.text)}</tspan>`)).join(''):label.lines.map((line,i)=>`<tspan x="${label.x}" y="${label.y+(i-(label.lines.length-1)/2)*label.lineHeight}">${e(line)}</tspan>`).join('');
+    // WebKit resets the baseline on positioned tspans instead of inheriting the text baseline.
+    const lines=label.renderedLines?label.renderedLines.flatMap(line=>line.runs.map(run=>`<tspan dominant-baseline="middle" x="${run.x}" y="${run.y}" text-anchor="start" font-size="${run.fontSize}"${run.fontFamily?` font-family="${e(run.fontFamily)}"`:''}${run.fontWeight?` font-weight="${run.fontWeight}"`:''}${run.fontStyle?` font-style="${run.fontStyle}"`:''}${run.color?` fill="${run.color}"`:''}>${e(run.text)}</tspan>`)).join(''):label.lines.map((line,i)=>`<tspan dominant-baseline="middle" x="${label.x}" y="${label.y+(i-(label.lines.length-1)/2)*label.lineHeight}">${e(line)}</tspan>`).join('');
     return connector+`<text data-map-label="${e(label.id)}" x="${label.x}" y="${label.y}" text-anchor="middle" dominant-baseline="middle" fill="${e(label.color)}" stroke="${e(label.haloColor)}" stroke-width="${label.haloWidth}" paint-order="stroke" font-family="${e(label.fontFamily)}" font-size="${label.fontSize}"${label.fontWeight?` font-weight="${label.fontWeight}"`:''}${label.fontStyle?` font-style="${label.fontStyle}"`:''}${label.rotation?` transform="rotate(${label.rotation} ${label.x} ${label.y})"`:''} pointer-events="none">${lines}</text>`;
   }).join('');
 }
@@ -136,7 +171,34 @@ export function serializePoint(p:PlannedPoint,options:MapOptions={},namespace='n
 }
 export function serializePoints(frame:MapFrame,includeLayers=true,options:MapOptions={},namespace='nm-standalone',viewId='main',only?:'markers'|number,imageNamespace=namespace,omit?:ReadonlySet<string>):string{
  const output=new SvgBuilder();if(only===undefined||only==='markers')checkVectorPoints(frame.markers.length);if(only===undefined||only==='markers')output.append('<g data-map-slot-kind="markers">'+mapSlotExportMarker(viewId,{kind:'markers'},'before')+boundedFragments(frame.markers,m=>{const fill=patternFill(frame,options,{kind:'marker',id:m.id,name:m.name,value:m.value??null,viewId},namespace,'#007aff');const paint=mapItemSvgAttributes(frame,{kind:'marker',id:m.id,viewId}),className=getMapItemClassNames(frame,'marker',undefined,m.id),outer=paint?' data-map-item-fill=""'+baselineItemPaint(fill,'none',0,.16):'',inner=paint?' data-map-item-fill="" data-map-item-stroke=""'+baselineItemPaint(fill,'white',1.5):'',symbol=`<circle r="7" fill="${fill}" fill-opacity=".16"${outer}/><circle r="3.5" fill="${fill}" stroke="white" stroke-width="1.5"${inner}/>`;return `<g data-marker="${e(m.id)}"${paint}${className?` class="${e(className)}"`:''} tabindex="0" role="button" aria-label="${e(m.name)}" transform="translate(${m.x},${m.y})">${paint?`<g data-map-item-scaled="">${symbol}</g>`:symbol}<title>${e(m.name)}</title></g>`;})+mapSlotExportMarker(viewId,{kind:'markers'})+'</g>');
- if(only!=='markers'){const indices=only===undefined?frame.pointLayers.map((_,index)=>index):[only];checkVectorPoints(indices.reduce((count,index)=>count+(includeLayers&&!omit?.has(frame.pointLayers[index]!.id)?frame.pointLayers[index]!.drawCount:0),0));for(const index of indices){const layer=frame.pointLayers[index]!;output.append('<g data-map-slot-kind="point" data-map-slot-layer="'+e(layer.id)+'">'+mapSlotExportMarker(viewId,{kind:'point',layerId:layer.id},'before'));if(includeLayers&&!omit?.has(layer.id))for(let position=0;position<layer.drawCount;position++){const point=getVisiblePointAt(layer,position);if(point)output.append(serializePoint(point,options,namespace,viewId,frame,layer.type,imageNamespace));}output.append(mapSlotExportMarker(viewId,{kind:'point',layerId:layer.id})+'</g>');}}
+  if(only!=='markers'){
+    const indices=only===undefined?frame.pointLayers.map((_,index)=>index):[only];
+    const simple=!getFrameMapPatterns(frame).enabled&&!getMapItemAppearance(frame);
+    checkVectorPoints(indices.reduce((count,index)=>count+(includeLayers&&!omit?.has(frame.pointLayers[index]!.id)?frame.pointLayers[index]!.drawCount:0),0));
+    for(const index of indices){
+      const layer=frame.pointLayers[index]!,layerId=e(layer.id);
+      output.append('<g data-map-slot-kind="point" data-map-slot-layer="'+layerId+'">'+mapSlotExportMarker(viewId,{kind:'point',layerId:layer.id},'before'));
+      if(includeLayers&&!omit?.has(layer.id)&&!simple){
+        for(let position=0;position<layer.drawCount;position++){
+          const point=getVisiblePointAt(layer,position);
+          if(point)output.append(serializePoint(point,options,namespace,viewId,frame,layer.type,imageNamespace));
+        }
+      }else if(includeLayers&&!omit?.has(layer.id)){
+        let position=0;
+        visitPointLayer(layer,(x,y,radius,color,opacity,stroke,strokeWidth,count,symbol,_rotation,id,name,value,_colorValue,presentation)=>{
+          const index=position++;
+          if(!radius)return;
+          if(count===1&&symbol==='circle'){
+            output.append(circlePointMarkup(layerId,id!,name!,value??null,`translate(${x},${y})`,radius,color,opacity,stroke,strokeWidth,presentation?.className));
+          }else{
+            const point=getVisiblePointAt(layer,index)!;
+            output.append(serializePoint(point,options,namespace,viewId,frame,layer.type,imageNamespace));
+          }
+        });
+      }
+      output.append(mapSlotExportMarker(viewId,{kind:'point',layerId:layer.id})+'</g>');
+    }
+  }
  return output.finish();
 }
 export function serializeRoutes(frame:MapFrame,options:MapOptions={},namespace='nm-standalone',viewId='main',only?:number):string{
@@ -164,15 +226,38 @@ export function serializeRoutes(frame:MapFrame,options:MapOptions={},namespace='
 }
 export function serializeAreas(frame:MapFrame,options:MapOptions,selectedArea:MapOptions['selectedArea']=options.selectedArea,namespace='nm-standalone',viewId='main',only?:number):string{
   const appearance=getFrameMapAppearance(frame,options);
-  return boundedFragments(only===undefined?frame.areaLayers:[frame.areaLayers[only]!],layer=>`<g data-map-slot-kind="area" data-map-slot-layer="${e(layer.id)}">${mapSlotExportMarker(viewId,{kind:'area',layerId:layer.id},'before')}<g data-area-layer="${e(layer.id)}" data-area-view="${e(viewId)}" opacity="${layer.style.opacity}" stroke="${layer.style.stroke}" stroke-width="${layer.style.strokeWidth}"${layer.style.dash.length?` stroke-dasharray="${layer.style.dash.join(' ')}"`:''}>`+boundedFragments(layer.features,f=>{
-    if(!f.path&&!f.linePath&&!f.points.length)return '';const context:MapPatternContext={kind:'area',id:f.id,name:f.name,value:f.value,layerId:layer.id,viewId},selected=selectedArea?.layerId===layer.id&&selectedArea.featureId===f.id,title=`<title>${e(f.name)} · ${e(f.value===null?'Sin datos':options.formatValue?.(f.value)??f.value)}</title>`;
-    const boundary=f.boundaryPath;
-    function attributes(geometry:'area'|'line'|'point',part?:'fill'|'boundary'){const style=resolveRegionStyle(f,appearance,selected?'selected':'normal',geometry,{stroke:geometry==='line'?f.color:geometry==='point'?'none':layer.style.stroke,strokeWidth:geometry==='line'?layer.style.strokeWidth:geometry==='point'?0:layer.style.strokeWidth,dash:layer.style.dash},layer.id),fill=part==='boundary'?'none':style.fill==='none'?'none':patternFill(frame,options,context,namespace,style.fill),stroke=part==='fill'?'none':geometry==='line'&&style.stroke!=='none'?patternFill(frame,options,context,namespace,style.stroke):style.stroke;return `data-area="${e(f.id)}" `+(part==='boundary'?'pointer-events="none" aria-hidden="true" ':'tabindex="0" role="button" aria-label="'+e(f.name)+'" ')+regionStyleAttributes(style,geometry,fill,stroke,part==='boundary',itemOpacityVariable(frame,style.opacity))+peripheralItemState(frame,context);}
-    return (f.path?`<path ${attributes('area',boundary!==undefined?'fill':undefined)} ${boundary!==undefined?'data-region-fill="" ':''}d="${f.path}" fill-rule="evenodd" vector-effect="non-scaling-stroke">${title}</path>`:'')+(boundary?`<path ${attributes('area','boundary')} data-region-boundary="" d="${boundary}" vector-effect="non-scaling-stroke"/>`:'')+(f.linePath?`<path ${attributes('line')} d="${f.linePath}" vector-effect="non-scaling-stroke">${title}</path>`:'')+f.points.map(p=>`<circle ${attributes('point')} cx="${p.x}" cy="${p.y}" r="3">${title}</circle>`).join('');
-  })+'</g>'+mapSlotExportMarker(viewId,{kind:'area',layerId:layer.id})+'</g>');
+  return boundedFragments(only===undefined?frame.areaLayers:[frame.areaLayers[only]!],layer=>{
+    let selectedOutline='';
+    const content=`<g data-map-slot-kind="area" data-map-slot-layer="${e(layer.id)}">${mapSlotExportMarker(viewId,{kind:'area',layerId:layer.id},'before')}<g data-area-layer="${e(layer.id)}" data-area-view="${e(viewId)}" opacity="${layer.style.opacity}" stroke="${layer.style.stroke}" stroke-width="${layer.style.strokeWidth}"${layer.style.dash.length?` stroke-dasharray="${layer.style.dash.join(' ')}"`:''}>`+boundedFragments(layer.features,f=>{
+      if(!f.path&&!f.linePath&&!f.points.length)return '';const context:MapPatternContext={kind:'area',id:f.id,name:f.name,value:f.value,layerId:layer.id,viewId},selected=selectedArea?.layerId===layer.id&&selectedArea.featureId===f.id,title=`<title>${e(f.name)} · ${e(f.value===null?'Sin datos':options.formatValue?.(f.value)??f.value)}</title>`;
+      const boundary=f.boundaryPath;
+      function attributes(geometry:'area'|'line'|'point',part?:'fill'|'boundary'){const style=resolveRegionStyle(f,appearance,selected?'selected':'normal',geometry,{stroke:geometry==='line'?f.color:geometry==='point'?'none':layer.style.stroke,strokeWidth:geometry==='line'?layer.style.strokeWidth:geometry==='point'?0:layer.style.strokeWidth,dash:layer.style.dash},layer.id),fill=part==='boundary'?'none':style.fill==='none'?'none':patternFill(frame,options,context,namespace,style.fill),stroke=part==='fill'?'none':geometry==='line'&&style.stroke!=='none'?patternFill(frame,options,context,namespace,style.stroke):style.stroke;
+        // Preserve source order for hit testing; only the selected contour goes above neighbours.
+        if(selected&&geometry==='area'&&part!=='fill'&&stroke!=='none'&&style.strokeWidth>0){
+          const path=boundary??f.path;
+          if(path)selectedOutline=`<path data-static-area-outline="" pointer-events="none" aria-hidden="true" d="${path}" fill="none" stroke="${stroke}" stroke-width="${style.strokeWidth}" opacity="${style.opacity}"${style.dash.length?' stroke-dasharray="'+style.dash.join(' ')+'"':''} stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
+        }
+        return `data-area="${e(f.id)}" `+(part==='boundary'?'pointer-events="none" aria-hidden="true" ':'tabindex="0" role="button" aria-label="'+e(f.name)+'" ')+regionStyleAttributes(style,geometry,fill,stroke,part==='boundary',itemOpacityVariable(frame,style.opacity))+(selected&&geometry==='area'&&selectedOutline?' stroke-opacity="0"':'')+peripheralItemState(frame,context);}
+      return (f.path?`<path ${attributes('area',boundary!==undefined?'fill':undefined)} ${boundary!==undefined?'data-region-fill="" ':''}d="${f.path}" fill-rule="evenodd" vector-effect="non-scaling-stroke">${title}</path>`:'')+(boundary?`<path ${attributes('area','boundary')} data-region-boundary="" d="${boundary}" vector-effect="non-scaling-stroke"/>`:'')+(f.linePath?`<path ${attributes('line')} d="${f.linePath}" vector-effect="non-scaling-stroke">${title}</path>`:'')+f.points.map(p=>`<circle ${attributes('point')} cx="${p.x}" cy="${p.y}" r="3">${title}</circle>`).join('');
+    });
+    return content+selectedOutline+'</g>'+mapSlotExportMarker(viewId,{kind:'area',layerId:layer.id})+'</g>';
+  });
 }
 export function serializeTiles(frame:MapFrame,options:MapOptions,namespace='nm-standalone',viewId='main',only?:number):string{
-  return boundedFragments(only===undefined?frame.tileLayers:[frame.tileLayers[only]!],layer=>`<g data-map-slot-kind="tile" data-map-slot-layer="${e(layer.id)}">${mapSlotExportMarker(viewId,{kind:'tile',layerId:layer.id},'before')}<g data-tile-layer="${e(layer.id)}" opacity="${layer.style.opacity}" stroke="${layer.style.stroke}" stroke-width="${layer.style.strokeWidth}">`+boundedFragments(layer.points,p=>{const fill=patternFill(frame,options,{kind:'tile',id:p.id,name:p.name,value:p.value,layerId:layer.id,viewId},namespace,p.color);const paint=mapItemSvgAttributes(frame,{kind:'tile',id:p.id,layerId:layer.id,viewId}),className=getMapItemClassNames(frame,'tile',layer.id,p.id),name=e(p.name),value=e(p.value===null?'Sin datos':options.formatValue?.(p.value)??p.value),identity=`data-tile="${e(p.id)}"${className?` class="${e(className)}"`:''} role="button" tabindex="0" aria-label="${name}"`;return paint?`<g ${identity}${paint}><path d="${p.path}" fill="${fill}" vector-effect="non-scaling-stroke" data-map-item-fill="" data-map-item-stroke=""${baselineItemPaint(fill,layer.style.stroke,layer.style.strokeWidth)}/><title>${name} · ${value}</title></g>`:`<path ${identity} d="${p.path}" fill="${fill}" vector-effect="non-scaling-stroke"><title>${name} · ${value}</title></path>`;})+'</g>'+mapSlotExportMarker(viewId,{kind:'tile',layerId:layer.id})+'</g>');
+  return boundedFragments(only===undefined?frame.tileLayers:[frame.tileLayers[only]!],layer=>{
+    const slot={kind:'tile' as const,layerId:layer.id};
+    const paths=boundedFragments(layer.points,p=>{
+      const fill=patternFill(frame,options,{kind:'tile',id:p.id,name:p.name,value:p.value,layerId:layer.id,viewId},namespace,p.color);
+      const paint=mapItemSvgAttributes(frame,{...slot,id:p.id,viewId}),className=getMapItemClassNames(frame,'tile',layer.id,p.id),name=e(p.name);
+      const value=e(p.availability==='absent'?'Sin valor':p.value===null?'Sin datos':options.formatValue?.(p.value)??p.value);
+      const interaction=p.interactive?`role="button" tabindex="0" aria-label="${name}"`:'pointer-events="none" aria-hidden="true"';
+      const identity=`data-tile="${e(p.id)}"${className?` class="${e(className)}"`:''} ${interaction}`;
+      const title=p.interactive?`<title>${name} · ${value}</title>`:'';
+      return paint?`<g ${identity}${paint}><path d="${p.path}" fill="${fill}" vector-effect="non-scaling-stroke" data-map-item-fill="" data-map-item-stroke=""${baselineItemPaint(fill,layer.style.stroke,layer.style.strokeWidth)}/>${title}</g>`:
+        `<path ${identity} d="${p.path}" fill="${fill}" vector-effect="non-scaling-stroke">${title}</path>`;
+    });
+    return `<g data-map-slot-kind="tile" data-map-slot-layer="${e(layer.id)}">${mapSlotExportMarker(viewId,slot,'before')}<g data-tile-layer="${e(layer.id)}" opacity="${layer.style.opacity}" stroke="${layer.style.stroke}" stroke-width="${layer.style.strokeWidth}">${paths}</g>${mapSlotExportMarker(viewId,slot)}</g>`;
+  });
 }
 export function cameraMatrix(frame:MapFrame):string{const t=frame.viewTransform;return `matrix(${t.scale} 0 0 ${t.scale} ${t.offsetX} ${t.offsetY})`;}
 export function serializeLayerLegend(frame:MapFrame,options:MapOptions):string{
@@ -185,21 +270,38 @@ export function serializeRaster(frame:MapFrame,only?:number,viewId='main'):strin
 export function serializeRasterCredits(frame:MapFrame):string{const appearance=getFrameMapAppearance(frame),items=mapCreditItems(frame,appearance);if(!items.length)return '';const full=items.map(item=>item.text).join(' · '),height=appearance.credits.fontSize+10,length=Math.min(Math.max(1,frame.width-16),Array.from(full).length*appearance.credits.fontSize*.56);return `<g data-raster-credits=""><rect x="0" y="${frame.height-height}" width="${frame.width}" height="${height}" fill="${appearance.surface}" fill-opacity=".9"/><text x="8" y="${frame.height-6}" font-family="${e(appearance.fontFamily)}" font-size="${appearance.credits.fontSize}" fill="${appearance.mutedTextColor}" textLength="${length}" lengthAdjust="spacingAndGlyphs">${items.map(item=>item.href?`<a href="${e(item.href)}" target="_blank" rel="noopener noreferrer">${e(item.text)}</a>`:e(item.text)).join(' · ')}<title>${e(full)}</title></text></g>`;}
 let svgInstances=0;
 export const svgNamespace=()=> 'nm-map-'+(++svgInstances);
+export function getMapGlobe(frame:MapFrame,options:MapOptions){
+  if(frame.projectionModel.name!=='orthographic')return;
+  const {transform,viewTransform}=frame;
+  const appearance=getFrameMapAppearance(frame,options);
+  // The source slot already applies the camera to its base pixel coordinates.
+  return {
+    cx:(transform.offsetX-viewTransform.offsetX)/viewTransform.scale,
+    cy:(transform.offsetY-viewTransform.offsetY)/viewTransform.scale,
+    radius:transform.scale/viewTransform.scale,
+    fill:appearance.surface,stroke:appearance.mutedTextColor,strokeWidth:1.25,
+  };
+}
+function serializeGlobe(frame:MapFrame,options:MapOptions):string{
+  const globe=getMapGlobe(frame,options);
+  if(!globe)return '';
+  return `<circle data-map-globe="" cx="${globe.cx}" cy="${globe.cy}" r="${globe.radius}" fill="${globe.fill}" stroke="${globe.stroke}" stroke-width="${globe.strokeWidth}" vector-effect="non-scaling-stroke" pointer-events="none" aria-hidden="true"/>`;
+}
 export function serializeScene(frame:MapFrame,options:MapOptions,selectedId:string|null|undefined,includePointLayers:boolean,selectedArea:MapOptions['selectedArea'],viewId='main',rootFrame:MapFrame=frame,namespace='nm-standalone',imageNamespace=namespace,omitPoints?:ReadonlySet<string>):string{
   checkVectorPoints(frame.markers.length+(includePointLayers?frame.pointLayers.reduce((count,layer)=>count+(omitPoints?.has(layer.id)?0:layer.drawCount),0):0));
   const definitions=serializePatternDefinitions(getFrameMapPatterns(frame),namespace);if(definitions.status==='invalid')throw Error(definitions.diagnostic.message);
   if(!isLegacyMapStack(frame))return serializeOrderedScene(frame,options,selectedId,includePointLayers,selectedArea,viewId,rootFrame,namespace,definitions.value,imageNamespace,omitPoints);
-  return `<g data-map-geometry="">${definitions.value}<g data-map-raster="">${serializeRaster(frame,undefined,viewId)}</g><g data-map-camera="" transform="${cameraMatrix(frame)}"><g data-map-slot-kind="source">${mapSlotExportMarker(viewId,{kind:'source'},'before')}${boundedFragments(frame.baseFeatures,f=>serializeRegion(f,options,selectedId,namespace,viewId,frame))}${mapSlotExportMarker(viewId,{kind:'source'})}</g><g data-map-areas="">${serializeAreas(frame,options,selectedArea,namespace,viewId)}</g><g data-map-tiles="">${serializeTiles(frame,options,namespace,viewId)}</g></g>${mapViewExportMarker(viewId)}<g data-map-routes="">${serializeRoutes(frame,options,namespace,viewId)}</g><g data-map-labels="" data-map-slot-kind="labels">${mapSlotExportMarker(viewId,{kind:'labels'},'before')}${serializeLabels(frame,options,viewId)}${mapSlotExportMarker(viewId,{kind:'labels'})}</g><g data-map-points="">${serializePoints(frame,includePointLayers,options,namespace,viewId,undefined,imageNamespace,omitPoints)}</g><g data-map-annotations="">${serializeAnnotations(rootFrame,options,viewId)}</g>${mapViewExportMarker(viewId,'foreground')}</g><g data-map-screen-annotations="">${serializeAnnotations(rootFrame,options,viewId,'screen')}${mapViewExportMarker(viewId,'screen')}</g>`;
+  return `<g data-map-geometry="">${definitions.value}<g data-map-raster="">${serializeRaster(frame,undefined,viewId)}</g><g data-map-camera="" transform="${cameraMatrix(frame)}"><g data-map-slot-kind="source">${mapSlotExportMarker(viewId,{kind:'source'},'before')}${serializeGlobe(frame,options)}${serializeSourceRegions(frame,options,selectedId,namespace,viewId)}${mapSlotExportMarker(viewId,{kind:'source'})}</g><g data-map-areas="">${serializeAreas(frame,options,selectedArea,namespace,viewId)}</g><g data-map-tiles="">${serializeTiles(frame,options,namespace,viewId)}</g></g>${mapViewExportMarker(viewId)}<g data-map-routes="">${serializeRoutes(frame,options,namespace,viewId)}</g><g data-map-labels="" data-map-slot-kind="labels">${mapSlotExportMarker(viewId,{kind:'labels'},'before')}${serializeLabels(frame,options,viewId,namespace)}${mapSlotExportMarker(viewId,{kind:'labels'})}</g><g data-map-points="">${serializePoints(frame,includePointLayers,options,namespace,viewId,undefined,imageNamespace,omitPoints)}</g><g data-map-annotations="">${serializeAnnotations(rootFrame,options,viewId)}</g>${mapViewExportMarker(viewId,'foreground')}</g><g data-map-screen-annotations="">${serializeAnnotations(rootFrame,options,viewId,'screen')}${mapViewExportMarker(viewId,'screen')}</g>`;
 }
 /** One actual stack entry, serialized from its authentic frame collections. */
 export function serializeMapSlot(frame:MapFrame,entry:MapStackEntry,options:MapOptions,selectedId:string|null|undefined,includePoints:boolean,selectedArea:MapOptions['selectedArea'],viewId:string,namespace:string,imageNamespace=namespace,omitPoints?:ReadonlySet<string>):string{
  const target=entry.target;switch(target.kind){
-  case'source':{const output=new SvgBuilder();output.append('<g data-map-slot-kind="source">'+mapSlotExportMarker(viewId,{kind:'source'},'before'));for(const feature of frame.baseFeatures)output.append(serializeRegion(feature,options,selectedId,namespace,viewId,frame));output.append(mapSlotExportMarker(viewId,{kind:'source'})+'</g>');return output.finish();}
+  case'source':{const output=new SvgBuilder();output.append('<g data-map-slot-kind="source">'+mapSlotExportMarker(viewId,{kind:'source'},'before'));output.append(serializeGlobe(frame,options));output.append(serializeSourceRegions(frame,options,selectedId,namespace,viewId));output.append(mapSlotExportMarker(viewId,{kind:'source'})+'</g>');return output.finish();}
   case'area':return serializeAreas(frame,options,selectedArea,namespace,viewId,entry.index);
   case'tile':return serializeTiles(frame,options,namespace,viewId,entry.index);
   case'route':return serializeRoutes(frame,options,namespace,viewId,entry.index);
   case'raster':return serializeRaster(frame,entry.index,viewId);
-  case'labels':return '<g data-map-labels="" data-map-slot-kind="labels">'+mapSlotExportMarker(viewId,{kind:'labels'},'before')+serializeLabels(frame,options,viewId)+mapSlotExportMarker(viewId,{kind:'labels'})+'</g>';
+  case'labels':return '<g data-map-labels="" data-map-slot-kind="labels">'+mapSlotExportMarker(viewId,{kind:'labels'},'before')+serializeLabels(frame,options,viewId,namespace)+mapSlotExportMarker(viewId,{kind:'labels'})+'</g>';
   case'markers':return serializePoints(frame,false,options,namespace,viewId,'markers',imageNamespace);
   case'point':return serializePoints(frame,includePoints,options,namespace,viewId,entry.index,imageNamespace,omitPoints);
  }

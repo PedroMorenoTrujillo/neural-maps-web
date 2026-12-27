@@ -1,6 +1,6 @@
 # Funcionalidades de mapas con API Neural
 
-El inventario compara comportamientos. Neural mantiene sus propios modelos, motores y nombres; no necesita cargar Highcharts ni D3. Las funciones siguientes pertenecen a la superficie pública de Core/Web; Angular consume el mismo Web owner y las mismas escenas de fallback.
+Esta guía describe la API pública de Core y Web. El componente Angular utiliza el controlador de Web en el navegador y renderiza una vista SVG inicial en el servidor.
 
 | Comportamiento de referencia | API Neural |
 | --- | --- |

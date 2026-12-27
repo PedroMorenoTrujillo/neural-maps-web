@@ -1,5 +1,5 @@
 /** Pure static map planning and SVG rendering, without mounting a browser map. */
-export {planWebMap,renderMapSvg} from '../svg.js';
+export {planWebMap,renderMapSvg,getMapGlobe} from '../svg.js';
 export {pointSymbolPath} from '@neural-maps/core';
 export {getMapLabels} from '../labels.js';
 export {getColorLegends,colorLegendViewport} from '../color-legends.js';

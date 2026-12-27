@@ -4,9 +4,11 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';import {join} from 'node:path';import {fileURLToPath} from 'node:url';
 import {createServer} from 'node:http';import {createHash} from 'node:crypto';import {tooltipBrowserSdk} from './tooltip-browser-sdk.mjs';
+import {browserCoverage} from './browser-coverage.mjs';
 const {chromium}=await import(process.env.NEURAL_MAPS_PLAYWRIGHT_MODULE??'playwright-core');
 const directory=await mkdtemp(join(tmpdir(),'neural-tooltip-timing-')),results=[],errors=[],external=[];
 const reportPath=process.env.NEURAL_MAPS_TOOLTIP_TIMING_REPORT??fileURLToPath(new URL('../artifacts/tooltip-timing-browser.json',import.meta.url));
+const coverage=browserCoverage(process.env.NEURAL_MAPS_V8_COVERAGE_DIRECTORY);
 let browser,server;
 const html=`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:20px"><div id="host" style="width:min(640px,calc(100vw - 40px))"></div><script type="module">
 import * as sdk from './sdk.js';window.sdk=sdk;window.ok=r=>{if(r.status!=='ok')throw Error(r.diagnostic.code+': '+r.diagnostic.message);return r.value;};
@@ -19,9 +21,10 @@ window.locationFor=(id,view='main')=>{const frame=map.getFrame(),p=sdk.sourceCoo
 window.originalsIntact=()=>map.getData()===source&&JSON.stringify({raw,rows,source,points})===original;window.ready=true;
 </script></body></html>`;
 try{
- const {bundle,entryMode}=await tooltipBrowserSdk(directory);
- server=createServer((request,response)=>{if(request.url==='/'){response.setHeader('Content-Type','text/html');response.end(html);}else if(request.url==='/sdk.js'){response.setHeader('Content-Type','text/javascript');response.end(bundle);}else response.writeHead(404).end();});await new Promise((yes,no)=>{server.once('error',no);server.listen(0,'127.0.0.1',yes);});const origin='http://127.0.0.1:'+server.address().port;
+ const {bundle,entryMode}=await tooltipBrowserSdk(directory,coverage);
+ server=createServer((request,response)=>{if(request.url==='/'){response.setHeader('Content-Type','text/html');response.end(coverage?.document(html)??html);}else if(request.url==='/sdk.js'){response.setHeader('Content-Type','text/javascript');response.end(bundle);}else response.writeHead(404).end();});await new Promise((yes,no)=>{server.once('error',no);server.listen(0,'127.0.0.1',yes);});const origin='http://127.0.0.1:'+server.address().port;
  browser=await chromium.launch({headless:true,...(process.env.NEURAL_MAPS_CHROMIUM_PATH?{executablePath:process.env.NEURAL_MAPS_CHROMIUM_PATH}:{}),args:['--no-sandbox','--disable-dev-shm-usage']});const context=await browser.newContext({viewport:{width:1000,height:800}}),page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));page.on('request',request=>{if(/^https?:/.test(request.url())&&!request.url().startsWith(origin+'/'))external.push(request.url());});
+ await coverage?.start(page,origin);
  await page.clock.install({time:new Date('2030-01-01T00:00:00Z')});await page.goto(origin);await page.waitForFunction(()=>window.ready);await page.clock.pauseAt(new Date('2030-01-01T01:00:00Z'));
  const tip=page.locator('[role="tooltip"]'),shown=()=>tip.isVisible(),tick=ms=>page.clock.fastForward(ms),at=(id,view)=>page.evaluate(({id,view})=>locationFor(id,view),{id,view});
  async function move(id,view,dx=0){const p=await at(id,view);await page.mouse.move(p.x+dx,p.y);}
@@ -42,4 +45,5 @@ try{
  await page.setViewportSize({width:390,height:800});await configure({showDelay:500,hideDelay:500});await page.locator('.nm-map-surface').focus();const cdp=await context.newCDPSession(page);await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});const tap=await at('a','main');await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:tap.x,y:tap.y,id:1}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});assert(await shown());assert.equal(await page.evaluate(()=>formats.at(-1).value),0);await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:false});await cdp.detach();assert(await page.evaluate(()=>originalsIntact()));results.push({emulatedTapImmediate:true,originalZero:true,sourcePreserved:true});
  await configure({showDelay:500,hideDelay:500});await move('a','main');await page.evaluate(()=>map.destroy());await tick(1000);assert.equal(await page.locator('[role="tooltip"]').count(),0);assert.equal(await page.evaluate(()=>formats.length),0);results.push({destroyCancelsPending:true});
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);const report={schema:'neural-tooltip-timing-browser/1',browser:browser.version(),entryMode,sdkSha256:createHash('sha256').update(bundle).digest('hex'),results,errors,externalRequests:external,limits:'Actual Chromium DOM, pointer and keyboard input with a controlled browser clock. Authored synthetic shapes; no physical-device, real-time latency, GPU/FPS or accessibility certification. Defaults keep immediate compact tooltips. Portal/split remain outside this cohort.'};await writeFile(reportPath,JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));
+ await coverage?.stop(page);await coverage?.write();
 }finally{await browser?.close();if(server)await new Promise(yes=>server.close(yes));await rm(directory,{recursive:true,force:true});}

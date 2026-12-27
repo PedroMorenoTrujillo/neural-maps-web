@@ -29,6 +29,17 @@ export function prepareAnnotationLayer(input:readonly MapAnnotation[],options:An
   }catch(error){return invalid(error instanceof Error?error.message:'Annotation preparation failed.');}
 }
 const cache=new WeakMap<MapFrame,{layers:readonly PreparedAnnotationLayer[];scene:MapAnnotationScene}[]>();
+/** Replace one owned annotation without revalidating or copying the others. */
+export function replaceAnnotationInLayer(layer:PreparedAnnotationLayer,original:PreparedAnnotation,replacement:PreparedAnnotationLayer):MapResult<PreparedAnnotationLayer>{
+  if(!owned.has(layer)||!owned.has(replacement))return invalid('Expected prepared annotation layers.');
+  const index=layer.annotations.indexOf(original),next=replacement.annotations.find(annotation=>annotation.id===original.id);
+  if(index<0||!next)return invalid('The annotation is no longer in the expected state.');
+  const annotations=layer.annotations.slice();
+  annotations[index]=next;
+  const result=Object.freeze({...layer,annotations:Object.freeze(annotations)});
+  owned.add(result);
+  return {status:'ok',value:result};
+}
 /** Geometry remains in each view's logical pixel space, with root-space anchors retained for callbacks. */
 export function getMapAnnotations(frame:MapFrame,options:MapOptions={}):MapResult<MapAnnotationScene>{
   const input=options.annotationLayers??[];if(!Array.isArray(input)||input.length>32)return invalid('At most 32 annotation layers are supported.');const layers:readonly PreparedAnnotationLayer[]=input;const entries=cache.get(frame)??[],prior=entries.find(entry=>entry.layers.length===layers.length&&entry.layers.every((layer,i)=>layer===layers[i]));if(prior)return {status:'ok',value:prior.scene};

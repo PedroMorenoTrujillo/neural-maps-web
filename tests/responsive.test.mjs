@@ -35,6 +35,30 @@ test('unchanged render and size events never write presentation options again',(
   owner.destroy();assert.equal(f.options.title,'External 99');assert.equal(f.options.showLabels,undefined);
 });
 
+test('application conditions can hide a layer and restore it without a resize',()=>{
+  const f=fake({width:390,hiddenLayers:['basemap']});
+  let detailOpen=false,failCondition=false;
+  const owner=ok(createMapResponsive(f.map,{rules:[
+    rule('compact-detail',{maxWidth:500,matches:({width})=>{
+      assert.equal(width,390);
+      if(failCondition)throw Error('Test condition failure');
+      return detailOpen;
+    }},{hiddenLayers:['basemap','secondary']}),
+  ]}));
+  assert.deepEqual(owner.getState().activeRuleIds,[]);
+  detailOpen=true;
+  ok(owner.refresh());
+  assert.deepEqual(f.options.hiddenLayers,['basemap','secondary']);
+  failCondition=true;
+  assert.equal(owner.refresh().diagnostic.code,'RESPONSIVE_CONDITION_FAILED');
+  assert.deepEqual(f.options.hiddenLayers,['basemap','secondary']);
+  failCondition=false;
+  detailOpen=false;
+  ok(owner.refresh());
+  assert.deepEqual(f.options.hiddenLayers,['basemap']);
+  owner.destroy();
+});
+
 test('caller mutation cannot alter prepared rules, conditions or nested option arrays',()=>{
   const f=fake({width:400}),rules=[rule('small',{maxWidth:500},{appearance:{regions:{dash:[2,3]}},labels:{enabled:false}})],owner=ok(createMapResponsive(f.map,{rules}));
   rules[0].condition.maxWidth=1;rules[0].options.appearance.regions.dash[0]=99;rules[0].options.labels.enabled=true;rules.push(rule('extra',{}, {showControls:false}));

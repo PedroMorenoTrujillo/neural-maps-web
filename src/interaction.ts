@@ -1,3 +1,4 @@
+import {stylePriority} from './style-priority.js';
 import {queryMapItems} from '@neural-maps/core';
 import type {MapFrame,MapQueryKind,MapQueryOptions,MapQueryResult,MapResult} from '@neural-maps/core';
 import type {MapItemKind,MapOptions} from './types.js';
@@ -54,7 +55,7 @@ interface CursorStyle {readonly value:string;readonly priority:string;}
 /** A single property lease. Only matching values and priorities are restored. */
 export function interactionCursor(element:HTMLElement){
   let base:CursorStyle|undefined,last:CursorStyle|undefined;
-  const current=():CursorStyle=>({value:element.style.getPropertyValue('cursor')??'',priority:element.style.getPropertyPriority?.('cursor')??''});
+  const current=():CursorStyle=>({value:element.style.getPropertyValue('cursor')??'',priority:stylePriority(element.style, 'cursor')??''});
   const same=(a:CursorStyle,b:CursorStyle)=>a.value===b.value&&a.priority===b.priority;
   return {set(value:MapInteractionCursor){const before=current();if(!base||!last||!same(before,last))base=before;const next={value,priority:base.priority};if(!same(before,next))element.style.setProperty('cursor',value,next.priority);last=next;},release(){if(base&&last&&same(current(),last)){if(base.value)element.style.setProperty('cursor',base.value,base.priority);else element.style.removeProperty('cursor');}base=undefined;last=undefined;}};
 }

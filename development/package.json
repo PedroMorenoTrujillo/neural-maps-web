@@ -4,10 +4,13 @@
   "private": true,
   "description": "Local build/test tools only; excluded from library archives.",
   "devDependencies": {
-    "@neural-charts/web": "1.1.0",
-    "@neural-maps/core": "file:../../neural-maps-core",
+    "@neural-charts/web": "1.5.2",
+    "@neural-maps/core": "1.0.1",
+    "c8": "12.0.0",
     "esbuild": "0.28.2",
-    "linkedom": "0.18.12",
-    "typescript": "6.0.3"
+    "linkedom": "0.18.15",
+    "playwright-core": "1.66.1",
+    "typescript": "6.0.3",
+    "world-atlas": "2.0.2"
   }
 }

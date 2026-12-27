@@ -7,6 +7,24 @@ function focusShim(document,window){let active=document.body;const descriptor=Ob
 function setup(t,options={}){const {document,window}=parseHTML('<html><body><input id="external"><div id="map"></div></body></html>'),restoreFocus=focusShim(document,window),map=unwrap(createMap(document.getElementById('map'),data,{projection:'equirectangular',data:[{featureId:'a',value:0},{featureId:'b',value:null}],...options})),clock=new Clock();clock.install();t.after(()=>{map.destroy();clock.restore();restoreFocus();});return {document,window,map,clock};}
 function keyEvent(window,key,extra={}){const event=new window.Event('keydown',{bubbles:true,cancelable:true});Object.assign(event,{key,...extra});return event;}
 const activeButton=s=>s.document.activeElement;
+test('English explorer localizes records, controls and paging while retaining original values',t=>{
+ const {map,clock}=setup(t);
+ assert.equal(createMapAccessibility(map,{locale:'xx'}).status,'invalid');
+ const explorer=unwrap(createMapAccessibility(map,{locale:'en',table:{pageSize:1}}));
+ const root=explorer.getElement();
+ assert.match(root.querySelector('h2').textContent,/exploration and data/);
+ assert.match(root.querySelector('[data-map-a11y-item]').textContent,/Region: <Region A>\. Value: 0/);
+ assert.equal(root.querySelector('[data-map-a11y-item] .nm-a11y-name').textContent,'<Region A>');
+ assert.equal(root.querySelector('[data-map-a11y-item] .nm-a11y-value').textContent,'0');
+ assert.equal(root.querySelectorAll('.nm-a11y-actions').length,2);
+ assert.equal(root.querySelector('caption').textContent,'Source data');
+ assert.equal(root.querySelector('th').textContent,'Source ID');
+ assert.equal(root.querySelector('[data-map-a11y-table-next]').textContent,'Next page');
+ unwrap(explorer.setTablePage(1));
+ clock.tick(200);
+ assert.match(root.querySelector('[data-map-a11y-table-status]').textContent,/Page 2 of/);
+ explorer.destroy();
+});
 test('description preserves source semantics and markup is text; ownership/describedby cleanup stays isolated',t=>{
  const points=unwrap(preparePointLayer([{id:'p0',coordinate:[0,0],value:0},{id:'p1',coordinate:[0,0],value:2}],{id:'points',cluster:{enabled:true}})),s=setup(t,{pointLayers:[points]}),native=s.map.getElement().querySelector('.nm-map-surface');native.setAttribute('aria-describedby','external-help');const owner=unwrap(createMapAccessibility(s.map,{description:'<img src=x onerror=bad()>',highContrast:true})),root=owner.getElement(),summary=root.querySelector('[id$="-summary"]');assert(summary.textContent.includes('3 elementos originales del mapa; 2 visibles'));assert(summary.textContent.includes('2 puntos originales; 2 originales representados por 1 símbolos'));assert(summary.textContent.includes('agrupación activada'));assert(summary.textContent.includes('<Original source>'));assert.equal(root.querySelector('img'),null);assert.equal(root.querySelector('script'),null);assert(native.getAttribute('aria-describedby').includes(summary.id));assert(s.map.getElement().getAttribute('aria-describedby').includes(summary.id));assert.equal(root.querySelector('[data-map-a11y-status]').textContent,'');assert(root.classList.contains('nm-map-accessibility-high-contrast'));assert(root.querySelector('style').textContent.includes('min-width:44px;min-height:44px'));assert(root.querySelector('style').textContent.includes('.nm-map-accessibility button:focus'));assert.equal(createMapAccessibility(s.map).diagnostic.code,'A11Y_ALREADY_OWNED');native.setAttribute('aria-describedby',native.getAttribute('aria-describedby')+' later-help');owner.destroy();assert.equal(native.getAttribute('aria-describedby'),'external-help later-help');assert.equal(s.map.getElement().hasAttribute('aria-describedby'),false);assert.equal(root.parentElement,null);assert.equal(s.clock.tasks.size,0);const next=unwrap(createMapAccessibility(s.map));assert.notEqual(next.getElement().id,root.id);next.destroy();
 });

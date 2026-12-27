@@ -42,6 +42,20 @@ test('pointer, wheel and keyboard navigation take ownership before animation com
  for(const type of ['pointerdown','wheel','keydown']){const {map,root,window}=mount(),time=clock(),motion=ok(createMapMotion(map,{duration:100,scheduler:time.scheduler})),done=motion.animateCamera(target()),event=new window.Event(type,{bubbles:true});if(type==='keydown')Object.assign(event,{key:'ArrowLeft'});root.dispatchEvent(event);assert.equal(ok(await done).reason,'input');assert.equal(time.pending,0);assert.equal(map.getFrame().camera.zoom,1);motion.destroy();map.destroy();}
 });
 
+test('a descendant losing focus during repaint keeps the camera animation running',async()=>{
+ const {map,root,window}=mount(),time=clock();
+ const motion=ok(createMapMotion(map,{duration:100,scheduler:time.scheduler}));
+ const done=motion.animateCamera(target());
+ time.step(25);
+ root.querySelector('.nm-map-surface').dispatchEvent(new window.Event('blur',{bubbles:true}));
+ assert.equal(motion.getState().status,'running');
+ time.step(100);
+ assert.equal(ok(await done).status,'finished');
+ assert.deepEqual(map.getFrame().camera,target());
+ motion.destroy();
+ map.destroy();
+});
+
 test('respecting reduced motion snaps immediately and a live preference change finishes safely',async()=>{
  const {map}=mount(),time=clock(),listeners=new Set(),query={matches:false,addEventListener(type,listener){listeners.add(listener);},removeEventListener(type,listener){listeners.delete(listener);}},states=[],motion=ok(createMapMotion(map,{duration:100,easing:'linear',scheduler:time.scheduler,getMedia:()=>query,onState:state=>states.push(state)}));assert.equal(time.requests,0);assert.equal(listeners.size,1);const first=motion.animateCamera(target());time.step(50);assert.equal(map.getFrame().camera.zoom,2);query.matches=true;for(const listener of listeners)listener({matches:true});const result=ok(await first);assert.equal(result.status,'finished');assert.equal(result.reduced,true);assert.deepEqual(map.getFrame().camera,target());assert.equal(time.pending,0);const prior=time.requests;assert.equal(ok(await motion.animateCamera(target(4))).reduced,true);assert.equal(time.requests,prior);assert.equal(map.getFrame().camera.zoom,4);motion.destroy();assert.equal(listeners.size,0);map.destroy();
  const second=mount(),always=ok(createMapMotion(second.map,{reducedMotion:'always'}));assert.equal(ok(await always.animateCamera(target())).status,'finished');assert.deepEqual(second.map.getFrame().camera,target());always.destroy();second.map.destroy();

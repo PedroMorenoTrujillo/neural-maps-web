@@ -2,8 +2,38 @@ import test from 'node:test';import assert from 'node:assert/strict';import {par
 import {prepareMap,prepareGeoHeatmapLayer,prepareHeatmapGrid,createHeatmapSampler,createHeatmapColorSampler,sourceCoordinateToPixel,pixelToLonLat,mapInsetAt,hitTestArea,preparePlanarMap} from '@neural-maps/core';
 import {planWebMap} from '../dist/index.js';
 import {renderHeatmapImage,sampleHeatmapPixel,encodeHeatmapImage,serializeHeatmapImage} from '../dist/heatmap-interpolation.js';
+import {featherHeatmapEdges} from '../dist/heatmap-blur.js';
 const unwrap=r=>{assert.equal(r.status,'ok',r.diagnostic?.message);return r.value;},source={title:'Measured cells',url:'local:',license:'Test',version:'1',attribution:'Original measurements'},cells=[{id:'zero',coordinate:[0,0],value:0},{id:'east',coordinate:[2,0],value:10},{id:'north',coordinate:[0,2],value:20},{id:'northeast',coordinate:[2,2],value:30}],grid=unwrap(prepareHeatmapGrid(cells,{colSize:2,rowSize:2})),empty=unwrap(prepareMap({type:'FeatureCollection',features:[]},{source})),layer=unwrap(prepareGeoHeatmapLayer(cells,{id:'heat',source,colSize:2,rowSize:2,affectsMapView:true})),frame=unwrap(planWebMap(empty,{areaLayers:[layer],projection:'equirectangular',width:64,height:64})),fast={yieldControl:async()=>{}};
 const worldCells=Array.from({length:8},(_,i)=>({id:'world-'+i,coordinate:[-135+(i%4)*90,-45+Math.floor(i/4)*90],value:42})),worldGrid=unwrap(prepareHeatmapGrid(worldCells,{colSize:90,rowSize:90,wrapLongitude:true}));
+test('feathering follows round contours at the corners of rectangular gaps',async()=>{
+ const width=19,height=17,radius=8,rgba=new Uint8ClampedArray(width*height*4).fill(255);
+ const alpha=(x,y)=>(y*width+x)*4+3;
+ const holes=[[0,0],[1,0],[0,1],[1,1],[4,12],[13,3],[16,8]];
+ for(const [x,y] of holes)rgba[alpha(x,y)]=0;
+ assert(await featherHeatmapEdges(rgba,width,height,radius,4,undefined,fast.yieldControl));
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+  const distance=Math.min(...holes.map(([hx,hy])=>Math.hypot(x-hx,y-hy)));
+  const t=Math.min(1,distance/radius);
+  const expected=distance===0?0:Uint8ClampedArray.of(Math.max(1,255*t*t*(3-2*t)))[0];
+  assert.equal(rgba[alpha(x,y)],expected,`pixel ${x},${y}`);
+ }
+});
+test('feathering fades only measured edges without changing the coverage or scalar values',async()=>{
+ const options={...fast,includeValues:true,sourceIds:['east','north','northeast']};
+ const exact=unwrap(await renderHeatmapImage(frame,grid,options));
+ const softened=unwrap(await renderHeatmapImage(frame,grid,{...options,edgeFeather:6}));
+ const alphas=new Set();
+ for(let offset=3;offset<exact.rgba.length;offset+=4){
+  const before=exact.rgba[offset],after=softened.rgba[offset];
+  assert.equal(after===0,before===0);
+  assert(after<=before);
+  alphas.add(after);
+ }
+ assert(alphas.size>3&&alphas.has(0)&&alphas.has(255));
+ assert.deepEqual(softened.values,exact.values);
+ assert.equal(softened.sampledCount,exact.sampledCount);
+ assert.equal((await renderHeatmapImage(frame,grid,{...options,edgeFeather:6,maxBufferBytes:exact.bufferBytes})).diagnostic.code,'HEATMAP_IMAGE_BUDGET');
+});
 test('pixel buffers sample original grid through the map inverse with exact shared Core colors',async()=>{
  const scale={domain:[0,30],colors:['#000000','#ffffff']},image=unwrap(await renderHeatmapImage(frame,grid,{...fast,colorScale:scale,includeValues:true})),sampler=unwrap(createHeatmapSampler(grid)),colors=unwrap(createHeatmapColorSampler(grid,scale)),rgba=new Uint8ClampedArray(4);assert.equal(image.kind,'derived-interpolation-image');assert.equal(image.width,64);assert.equal(image.height,64);assert.equal(image.source,grid);assert.equal(image.frame,frame);assert(image.sampledCount>0);assert(image.transparentCount>0);assert.equal(image.sampledCount+image.transparentCount,4096);assert.equal(image.bufferBytes,4096*12);assert.equal(image.paletteQuantization,0);
  let checked=0;for(let row=0;row<64;row++)for(let column=0;column<64;column++){const index=row*64+column;if(!image.rgba[index*4+3])continue;const coordinate=pixelToLonLat(frame,column+.5,row+.5,'main'),value=sampler.valueAt(coordinate);assert.equal(image.values[index],value);colors.write(value,rgba,0);assert.deepEqual([...image.rgba.slice(index*4,index*4+4)],[...rgba]);checked++;}assert.equal(checked,image.sampledCount);image.rgba.fill(0);assert.equal(unwrap(createHeatmapSampler(grid)).valueAt([0,0]),0);assert.equal(layer.map.features.length,4);assert.equal(frame.areaLayers[0].features.length,4);

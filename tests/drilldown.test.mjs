@@ -91,3 +91,134 @@ test('reduced drilldown commits immediately without a temporary opacity or anima
   assert.equal(scheduled,0);
   controller.destroy();
 });
+
+function zoomFixture(options={},settings={},extra={}){
+  const data=unwrap(prepareMap({type:'FeatureCollection',features:[0,34].map((x,i)=>({
+    type:'Feature',id:i?'other':'parent',properties:{name:'Region '+i},
+    geometry:{type:'Polygon',coordinates:[[[x,0],[x+2,0],[x+2,2],[x,2],[x,0]]]}
+  }))},{source}));
+  const {controller}=setup();
+  unwrap(controller.update(data,options));
+  let time=0,next=0;
+  const pending=new Map();
+  const scheduler={
+    now:()=>time,
+    request(callback){pending.set(++next,callback);return next;},
+    cancel(handle){pending.delete(handle);},
+  };
+  const nav=unwrap(createDrilldown(controller,{
+    root:{...root,data},levels:[detail],...extra,
+    transition:{zoomToFeature:true,duration:100,easing:'linear',scheduler,...settings}
+  }));
+  function step(ms){
+    time+=ms;
+    const callbacks=[...pending.values()];
+    pending.clear();
+    for(const cb of callbacks)cb(time);
+  }
+  return {controller,nav,data,step,pending};
+}
+test('region zoom precedes replacement, fades detail and reverses to the saved camera and selection',async()=>{
+  const {controller,nav,data,step,pending}=zoomFixture();
+  controller.select('parent');
+  controller.zoomBy(1.3);
+  const before=controller.captureState();
+  const enter=nav.drillFeature('parent');
+  await Promise.resolve();
+  assert.equal(pending.size,1);
+  step(50);
+  const mid=controller.getFrame().camera;
+  assert.ok(mid.zoom>before.camera.zoom);
+  assert.equal(controller.getData(),data);
+  assert.equal(nav.getState().loadingId,'detail');
+  step(50);
+  unwrap(await enter);
+  assert.equal(controller.getData(),childData);
+  const host=controller.getElement(),outgoing=()=>host.querySelector('[data-map-outgoing]');
+  assert.equal(host.style.getPropertyValue('opacity'),'');
+  assert.equal(outgoing().getAttribute('aria-hidden'),'true');
+  assert.equal(outgoing().hasAttribute('inert'),true);
+  step(50);
+  assert.equal(outgoing().style.opacity,'0.5');
+  step(50);
+  assert.equal(outgoing(),null);
+  unwrap(nav.drillUp());
+  assert.equal(controller.getData(),data);
+  assert.ok(controller.getFrame().camera.zoom>mid.zoom);
+  step(50);
+  assert.ok(Math.abs(controller.getFrame().camera.zoom-mid.zoom)<1e-8);
+  assert.equal(outgoing().style.opacity,'0.5');
+  step(50);
+  assert.equal(outgoing(),null);
+  assert.deepEqual(controller.captureState().camera,before.camera);
+  assert.equal(controller.captureState().selectedId,'parent');
+  assert.equal(pending.size,0);
+  controller.destroy();
+});
+test('zoom cancellation, supersession, user camera and invalid child never commit stale levels',async()=>{
+  for(const action of ['cancel','back','destroy','supersede','external','invalid']){
+    const {controller,nav,data,step,pending}=zoomFixture({}, {},action==='invalid'?{levels:[{...detail,options:{width:-1}}]}:{});
+    const before=controller.captureState();
+    const enter=nav.drillFeature('parent');
+    await Promise.resolve();
+    step(50);
+    assert.ok(controller.getFrame().camera.zoom>before.camera.zoom);
+    if(action==='cancel')nav.cancel();
+    if(action==='back')nav.drillUp();
+    if(action==='destroy')nav.destroy();
+    if(action==='supersede'){const newer=nav.drillFeature('parent');nav.cancel();await newer;}
+    if(action==='external')controller.setCamera({zoom:2,panX:3,panY:5});
+    if(action==='invalid')step(50);
+    const result=await enter;
+    assert.equal(result.status,'invalid',action);
+    assert.equal(controller.getData(),data);
+    assert.deepEqual(controller.getFrame().camera,action==='external'?{zoom:2,panX:3,panY:5}:before.camera,action);
+    assert.equal(pending.size,0);
+    controller.destroy();
+  }
+});
+test('no camera staging with reduced motion, zero duration or a controlled camera',async()=>{
+  for(const [options,settings] of [[{},{getMedia:()=>({matches:true})}],[{},{duration:0}],[{camera:{zoom:2,panX:0,panY:0}},{}]]){
+    const {controller,nav,step,pending}=zoomFixture(options,settings);
+    const moves=[];
+    controller.subscribe(event=>{if(event.type==='camera')moves.push(event.camera);});
+    unwrap(await nav.drillFeature('parent'));
+    step(100);
+    unwrap(nav.drillUp());
+    step(100);
+    assert.deepEqual(moves,options.camera?[{zoom:1,panX:0,panY:0},options.camera]:[]);
+    assert.equal(pending.size,0);
+    controller.destroy();
+  }
+});
+
+test('Back can be interrupted and reduced motion can change between levels',async()=>{
+  for(const reduce of [false,true]){
+    const media={matches:false};
+    const {controller,nav,step,pending}=zoomFixture({}, {getMedia:()=>media});
+    const before=controller.captureState();
+    const enter=nav.drillFeature('parent');
+    await Promise.resolve();
+    step(100);
+    unwrap(await enter);
+    media.matches=reduce;
+    unwrap(nav.drillUp());
+    if(!reduce){
+      step(45);
+      assert.ok(controller.getFrame().camera.zoom>before.camera.zoom);
+      nav.cancel();
+    }
+    assert.deepEqual(controller.getFrame().camera,before.camera);
+    assert.equal(pending.size,0);
+    controller.destroy();
+  }
+});
+test('transition flag validation never invokes accessors and rejects incorrect types',()=>{
+  const {controller}=setup();
+  let called=false;
+  for(const transition of [{zoomToFeature:'true'},{get zoomToFeature(){called=true;return true;}}]){
+    assert.equal(createDrilldown(controller,{root,transition}).status,'invalid');
+  }
+  assert.equal(called,false);
+  controller.destroy();
+});

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {build} from 'esbuild';
+import {browserCoverage} from './browser-coverage.mjs';
 const {chromium}=await import(process.env.NEURAL_MAPS_PLAYWRIGHT_MODULE??'playwright-core');
 const packageEntry=`
 import {createMap} from '@neural-maps/web/map';
@@ -21,11 +22,12 @@ map.subscribe(event=>events.push(event));
 ok(updateMapLayers(map,[{action:'set',kind:'point',layer:cities}]));
 window.qa={map,events,readings,point:()=>sourceCoordinateToPixel(map.getFrame(),[22,22],'detail'),ok};
 `;
-const {outputFiles}=await build({stdin:{contents:packageEntry,resolveDir:process.cwd(),sourcefile:'data-lifecycle.mjs'},bundle:true,write:false,format:'esm'});
+const coverage=browserCoverage(process.env.NEURAL_MAPS_V8_COVERAGE_DIRECTORY);
+const {outputFiles}=await build({stdin:{contents:packageEntry,resolveDir:process.cwd(),sourcefile:'data-lifecycle.mjs'},external:coverage?.external,bundle:true,write:false,format:'esm'});
 const html='<html><body style="margin:0"><table hidden><tr><th>id</th><th>value</th></tr><tr><td>main</td><td>0</td></tr><tr><td>inset</td><td></td></tr></table><div id="host" style="width:760px"></div><script type="module" src="/bundle.js"></script></body></html>';
 const server=createServer((req,res)=>{
  if(req.url==='/bundle.js'){res.setHeader('Content-Type','text/javascript');res.end(outputFiles[0].contents);}
- else if(req.url==='/'){res.setHeader('Content-Type','text/html');res.end(html);}
+ else if(req.url==='/'){res.setHeader('Content-Type','text/html');res.end(coverage?.document(html)??html);}
  else{res.writeHead(404);res.end();}
 });
 server.listen(0,'127.0.0.1');
@@ -45,6 +47,7 @@ try{
    external.push(route.request().url());
    return route.abort();
  });
+ await coverage?.start(page,origin);
  await page.goto(origin+'/');
  await page.waitForFunction(()=>!!window.qa);
  const point=await page.evaluate(()=>qa.point());
@@ -72,6 +75,7 @@ try{
  assert.equal(await page.locator('#host > *').count(),0);
  assert.deepEqual(errors,[]);
  assert.deepEqual(external,[]);
+ await coverage?.stop(page);await coverage?.write();
  console.log(JSON.stringify({browser:browser.version(),insetPointer:1,controlledProposal:1,resize:1,htmlMeasurements:1,teardown:1,errors,external}));
 }finally{
  await browser?.close();

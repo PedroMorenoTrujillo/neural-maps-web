@@ -25,3 +25,22 @@ test('independent inset cluster motion stays in its original clipped view and do
 test('mid-animation reduced-motion preference, incompatible resize, explicit XML budget and observer destruction all cancel cleanly',t=>{const s=setup(t),originalMedia=Object.getOwnPropertyDescriptor(s.window,'matchMedia');t.after(()=>{if(originalMedia)Object.defineProperty(s.window,'matchMedia',originalMedia);else delete s.window.matchMedia;});let reduced=false,listener;Object.defineProperty(s.window,'matchMedia',{configurable:true,value:()=>({get matches(){return reduced;},addEventListener(_type,fn){listener=fn;},removeEventListener(){listener=undefined;}})});const owner=motion(t,s);ok(s.map.setCamera({zoom:4,panX:0,panY:0}));assert(owner.getState().active);reduced=true;listener();assert.equal(owner.getState().reason,'reduced-motion');assert.equal(s.clock.pending,0);owner.destroy();reduced=false;const b=setup(t),budget=motion(t,b,{maxSvgCharacters:1024});ok(b.map.setCamera({zoom:4,panX:0,panY:0}));assert.equal(budget.getState().reason,'glyph-budget');assert.equal(b.host.querySelector('[data-map-cluster-motion]'),null);const changed=setup(t),changedOwner=motion(t,changed);ok(changed.map.setCamera({zoom:4,panX:0,panY:0}));ok(changed.map.updateOptions({width:900}));assert.equal(changedOwner.getState().reason,'incompatible-view');assert.equal(changed.clock.pending,0);const reentrant=setup(t);let observer;observer=motion(t,reentrant,{onState:state=>{if(state.active)observer.destroy();}});ok(reentrant.map.setCamera({zoom:4,panX:0,panY:0}));assert(observer.getState().destroyed);assert.equal(reentrant.clock.pending,0);assert.equal(reentrant.host.querySelector('[data-map-cluster-motion]'),null);});
 
 test('motion owns input containers and scheduler methods while rejecting metadata getters without evaluating them',t=>{const s=setup(t),clock=s.clock,layers=['cities'],settings={layers,scheduler:clock,duration:200},owner=ok(createMapClusterMotion(s.map,settings));t.after(()=>owner.destroy());settings.duration=0;layers[0]='foreign';settings.scheduler={now:()=>NaN,request(){throw Error('replaced');},cancel(){}};assert(!Object.isFrozen(settings));assert(!Object.isFrozen(layers));ok(s.map.setCamera({zoom:4,panX:0,panY:0}));assert(owner.getState().active);clock.step(200);assert.equal(owner.getState().reason,'complete');owner.destroy();let calls=0;for(const options of[{get duration(){calls++;throw Error('getter');}},{scheduler:{get now(){calls++;throw Error('getter');},request(){},cancel(){}}},{layers:[...new Array(1)]},{unknown:1},Object.assign(Object.create({duration:100}),{})])assert.equal(createMapClusterMotion(s.map,options).status,'invalid');const entries=['cities'];Object.defineProperty(entries,0,{get(){calls++;throw Error('getter');}});assert.equal(createMapClusterMotion(s.map,{layers:entries}).status,'invalid');assert.equal(calls,0);});
+
+test('interactive SVG hands off paint synchronously without retriggering CSS opacity transitions', t=>{
+  const s=setup(t,{onEvent:event=>{
+    if(event.type==='render')for(const node of s.host.querySelectorAll('[data-point]')){
+      node.setAttribute('data-map-item-paint','');
+      node.style.setProperty('filter','brightness(0.7)','important');
+    }
+  }});
+  const owner=motion(t,s);
+  ok(s.map.setCamera({zoom:4,panX:0,panY:0}));
+  const nodes=[...s.host.querySelectorAll('[data-point]')];
+  assert.ok(nodes.length);
+  for(const node of nodes){
+    assert.equal(node.style.getPropertyValue('filter'),'opacity(0)');
+    assert.equal(node.style.opacity??'','');
+  }
+  owner.cancel();
+  for(const node of nodes)assert.equal(node.style.getPropertyValue('filter'),'brightness(0.7)');
+});

@@ -1,12 +1,16 @@
 import type {MapResult,PreparedMap} from '@neural-maps/core';
 import type {MapController,MapOptions} from './types.js';
 
-const optionKeys=['theme','appearance','navigation','labels','tooltip','colorLegend','bubbleLegend','showLegend','legendPosition','showLabels','showControls','canvasThreshold','title','description','wheel','touchInteraction'] as const;
+const optionKeys=['theme','appearance','navigation','labels','tooltip','colorLegend','bubbleLegend','showLegend','legendPosition','showLabels','showControls','canvasThreshold','title','description','wheel','touchInteraction','hiddenLayers'] as const;
 type OptionKey=typeof optionKeys[number];
 type WithoutCallbacks<T>=T extends (...args:any[])=>any?never:T extends readonly (infer Item)[]?readonly WithoutCallbacks<Item>[]:T extends object?{readonly [Key in keyof T]:WithoutCallbacks<T[Key]>}:T;
 /** Complete option properties are replaced, following MapController.updateOptions semantics. */
 export type MapResponsivePatch=WithoutCallbacks<Pick<MapOptions,OptionKey>>;
-export interface MapResponsiveCondition {readonly minWidth?:number;readonly maxWidth?:number;readonly minHeight?:number;readonly maxHeight?:number;}
+export interface MapResponsiveCondition {
+  readonly minWidth?:number;readonly maxWidth?:number;readonly minHeight?:number;readonly maxHeight?:number;
+  /** Evaluate application state in addition to container dimensions. Call refresh() when that state changes. */
+  readonly matches?:(size:Readonly<{width:number;height:number}>)=>boolean;
+}
 export interface MapResponsiveRule {readonly id:string;readonly condition?:MapResponsiveCondition;readonly options:MapResponsivePatch;}
 export interface MapResponsiveDiagnostic {readonly code:string;readonly message:string;readonly path:string;}
 export interface MapResponsiveState {
@@ -52,9 +56,9 @@ function validateRules(input:unknown):readonly MapResponsiveRule[]{
   return Object.freeze(Array.from({length:input.length},(_,index)=>{const path='rules['+index+']',descriptor=Object.getOwnPropertyDescriptor(input,String(index));if(!descriptor||!('value' in descriptor))fail('Sparse rule arrays and accessors are not supported.',path);const rule=plain(descriptor!.value,path);for(const key of Object.keys(rule))if(!['id','condition','options'].includes(key))fail('Unknown responsive rule field.',path+'.'+key);
     if(typeof rule.id!=='string'||!rule.id.trim()||rule.id.length>256||ids.has(rule.id))fail('Rule IDs must be nonempty, unique strings of at most 256 characters.',path+'.id');ids.add(rule.id as string);
     const condition=rule.condition===undefined?{}:plain(rule.condition,path+'.condition'),out:Record<string,number>=Object.create(null);
-    for(const key of Object.keys(condition)){if(!['minWidth','maxWidth','minHeight','maxHeight'].includes(key))fail('Unknown responsive dimension condition.',path+'.condition.'+key);const value=condition[key];if(typeof value!=='number'||!Number.isFinite(value)||value<0||value>1_000_000)fail('Dimension conditions must be finite and between 0 and 1000000.',path+'.condition.'+key);out[key]=value as number;}
+    for(const key of Object.keys(condition)){if(key==='matches'){if(typeof condition.matches!=='function')fail('Expected a responsive condition callback.',path+'.condition.matches');continue;}if(!['minWidth','maxWidth','minHeight','maxHeight'].includes(key))fail('Unknown responsive dimension condition.',path+'.condition.'+key);const value=condition[key];if(typeof value!=='number'||!Number.isFinite(value)||value<0||value>1_000_000)fail('Dimension conditions must be finite and between 0 and 1000000.',path+'.condition.'+key);out[key]=value as number;}
     if(out.minWidth!==undefined&&out.maxWidth!==undefined&&out.minWidth>out.maxWidth||out.minHeight!==undefined&&out.maxHeight!==undefined&&out.minHeight>out.maxHeight)fail('Minimum dimensions cannot exceed maximum dimensions.',path+'.condition');
-    return Object.freeze({id:rule.id as string,condition:Object.freeze(out),options:clonePatch(rule.options,path+'.options')});
+    return Object.freeze({id:rule.id as string,condition:Object.freeze({...out,matches:condition.matches as MapResponsiveCondition['matches']}),options:clonePatch(rule.options,path+'.options')});
   }));
 }
 function equal(a:unknown,b:unknown):boolean{
@@ -73,8 +77,9 @@ export function createMapResponsive(map:MapController,raw:MapResponsiveOptions):
   let inFlight:Readonly<{source:PreparedMap;leases:ReadonlyMap<OptionKey,Lease>}>|undefined;
   let leases=new Map<OptionKey,Lease>(),source:PreparedMap=map.getData(),destroyed=false,busy=false,pending=false,faulted=false,reporting=false,revision=0,turnWrites=0,resetQueued=false;
   let lastDiagnostic:MapResponsiveDiagnostic|undefined,unsubscribe=()=>{},removeDestroy=()=>{},lastNotified:Omit<MapResponsiveState,'revision'>|undefined;
-  const matches=(rule:MapResponsiveRule,width:number,height:number)=>{const c=rule.condition??{};return (c.minWidth===undefined||width>=c.minWidth)&&(c.maxWidth===undefined||width<=c.maxWidth)&&(c.minHeight===undefined||height>=c.minHeight)&&(c.maxHeight===undefined||height<=c.maxHeight);};
-  const getState=():MapResponsiveState=>{const frame=map.getFrame();return Object.freeze({enabled,destroyed,status:destroyed?'destroyed':faulted?'error':'ready',revision,width:frame.width,height:frame.height,activeRuleIds:Object.freeze(enabled?rules.filter(rule=>matches(rule,frame.width,frame.height)).map(rule=>rule.id):[]),ownedKeys:Object.freeze([...leases.keys()]),diagnostic:lastDiagnostic});};
+  let activeRuleIds:readonly string[]=Object.freeze([]);
+  const matches=(rule:MapResponsiveRule,width:number,height:number)=>{const c=rule.condition??{};return (c.minWidth===undefined||width>=c.minWidth)&&(c.maxWidth===undefined||width<=c.maxWidth)&&(c.minHeight===undefined||height>=c.minHeight)&&(c.maxHeight===undefined||height<=c.maxHeight)&&(c.matches===undefined||c.matches(Object.freeze({width,height}))===true);};
+  const getState=():MapResponsiveState=>{const frame=map.getFrame();return Object.freeze({enabled,destroyed,status:destroyed?'destroyed':faulted?'error':'ready',revision,width:frame.width,height:frame.height,activeRuleIds:enabled&&!destroyed?activeRuleIds:Object.freeze([]),ownedKeys:Object.freeze([...leases.keys()]),diagnostic:lastDiagnostic});};
   const report=(error:MapResponsiveDiagnostic)=>{lastDiagnostic=error;if(reporting)return;reporting=true;try{callbacks.onError?.(error);}catch{lastDiagnostic=diagnostic('RESPONSIVE_ERROR_OBSERVER_FAILED','The responsive error observer threw.');}finally{reporting=false;}};
   const notify=()=>{const {revision:ignored,...body}=getState();if(equal(body,lastNotified))return;lastNotified=body;revision++;try{callbacks.onState?.(getState());}catch{report(diagnostic('RESPONSIVE_STATE_OBSERVER_FAILED','The responsive state observer threw.'));}};
   const spend=()=>{if(!resetQueued){resetQueued=true;queueMicrotask(()=>{turnWrites=0;resetQueued=false;});}if(++turnWrites>maxUpdates)return false;return true;};
@@ -104,7 +109,12 @@ export function createMapResponsive(map:MapController,raw:MapResponsiveOptions):
       pending=false;if(++passes>maxUpdates+1){recoverError('RESPONSIVE_UPDATE_BUDGET','Responsive callbacks exceeded the synchronous update budget.');break;}
       const currentSource=map.getData();if(currentSource!==source){source=currentSource;leases.clear();}
       const frame=map.getFrame(),snapshot=map.captureState().options,current=snapshot as Record<string,unknown>,desired:Record<string,unknown>=Object.create(null);
-      if(enabled)for(const rule of rules)if(matches(rule,frame.width,frame.height))Object.assign(desired,rule.options);
+      let active:readonly MapResponsiveRule[];
+      try{active=enabled?rules.filter(rule=>matches(rule,frame.width,frame.height)):[];}
+      catch{recoverError('RESPONSIVE_CONDITION_FAILED','A responsive condition threw before options could be applied.');break;}
+      if(destroyed||map.isDestroyed())break;
+      if(pending||map.getData()!==currentSource){pending=true;continue;}
+      for(const rule of active)Object.assign(desired,rule.options);
       const nextLeases=new Map<OptionKey,Lease>(),patch:Record<string,unknown>=Object.create(null);
       for(const key of optionKeys){const prior=leases.get(key),base=prior&&equal(current[key],prior.last)?prior.base:current[key];
         if(Object.hasOwn(desired,key)){nextLeases.set(key,{base,last:desired[key]});if(!equal(current[key],desired[key]))patch[key]=desired[key];}
@@ -119,7 +129,7 @@ export function createMapResponsive(map:MapController,raw:MapResponsiveOptions):
         if(destroyed||map.isDestroyed())break;
         if(map.getData()!==currentSource){pending=true;continue;}
       }
-      leases=nextLeases;notify();
+      leases=nextLeases;activeRuleIds=Object.freeze(active.map(rule=>rule.id));notify();
     }while(pending&&!destroyed&&!faulted);
     }catch{recoverError('RESPONSIVE_CONTROLLER_FAILED','Unable to inspect responsive controller state.');}
     finally{busy=false;}

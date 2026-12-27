@@ -5,6 +5,19 @@ const data=unwrap(prepareMap({type:'FeatureCollection',features:[{type:'Feature'
 function setup(options={},mapOptions={}){const {document,window}=parseHTML('<html><body><div id="map"></div></body></html>'),layer=unwrap(preparePointLayer([{id:'original',coordinate:[0,0],symbol:'star'}],{id:'points',radius:10})),map=unwrap(createMap(document.getElementById('map'),data,{projection:'equirectangular',pointLayers:[layer],...mapOptions})),commits=[],previews=[],cancels=[],editor=unwrap(createPointEditor(map,{onCommit:p=>commits.push(p),onPreview:p=>previews.push(p),onCancel:r=>cancels.push(r),...options}));return {document,window,root:map.getElement(),layer,map,editor,commits,previews,cancels};}
 function pointer(window,target,type,p,id=1,extra={}){const e=new window.Event(type,{bubbles:true,cancelable:true});Object.assign(e,{pointerId:id,pointerType:'mouse',button:0,clientX:p.x,clientY:p.y,...extra});target.dispatchEvent(e);}
 function start(s,id=1,extra={}){const p=s.map.getFrame().pointLayers[0].points[0];pointer(s.window,s.root,'pointerdown',p,id,extra);return p;}
+test('moving a coordinate bubble proposes only its position and preserves its measured size value',()=>{
+ const bubbles=unwrap(preparePointLayer([{id:'measured',coordinate:[0,0],value:50}],{id:'bubbles',type:'bubble'}));
+ const s=setup({layers:['bubbles']},{pointLayers:[bubbles]});
+ try{
+  start(s);
+  const position=lonLatToPixel(s.map.getFrame(),[3,2]);
+  pointer(s.window,s.window,'pointermove',position);
+  pointer(s.window,s.window,'pointerup',position);
+  assert.equal(s.commits.length,1);
+  assert.equal(s.commits[0].point.value,50);
+  assert.deepEqual(bubbles.points[0].coordinate,[0,0]);
+ }finally{s.map.destroy();}
+});
 test('drag previews one symbol, emits a controlled edit and leaves source coordinates and the map camera unchanged',()=>{
  const s=setup(),before=s.map.getFrame(),p=start(s),target=lonLatToPixel(before,[4,3]);assert(s.editor.isDragging());pointer(s.window,s.window,'pointermove',target);assert.equal(s.previews.length,1);assert(s.root.querySelector('[data-point-edit-preview] path'));assert.equal(s.map.getFrame(),before);assert.deepEqual(s.layer.points[0].coordinate,[0,0]);pointer(s.window,s.window,'pointerup',target);assert(!s.editor.isDragging());assert.equal(s.commits.length,1);assert(Math.abs(s.commits[0].coordinate[0]-4)<1e-9);assert(Math.abs(s.commits[0].coordinate[1]-3)<1e-9);assert.deepEqual(s.commits[0].original,[0,0]);assert.equal(s.commits[0].point.id,'original');assert.equal(s.root.querySelector('[data-point-edit-preview]'),null);assert.equal(s.map.getFrame(),before);assert.equal(p.symbol,'star');s.map.destroy();
 });

@@ -3,7 +3,7 @@ import {performance} from 'node:perf_hooks';
 import {prepareMap,planMap} from '@neural-maps/core';
 import {serializeMapSvg} from '../dist/svg.js';
 const source={title:'Natural Earth / world-atlas',url:'https://www.naturalearthdata.com/',license:'Public domain / ISC',version:'4.1.0 / 2.0.2',attribution:'Natural Earth'};
-const input=JSON.parse(readFileSync(new URL('../tests/fixtures/world-110m.topo.json',import.meta.url)));
+const input=JSON.parse(readFileSync(new URL('../node_modules/world-atlas/countries-110m.json',import.meta.url)));
 const result=prepareMap(input,{source,idProperty:'name',nameProperty:'name',objectName:'countries'});
 if(result.status!=='ok')throw Error(JSON.stringify(result));
 const percentile=(values,p)=>[...values].sort((a,b)=>a-b)[Math.floor((values.length-1)*p)];

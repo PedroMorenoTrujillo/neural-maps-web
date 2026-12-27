@@ -1,3 +1,4 @@
+import {readVectorRoot} from './render-fragment.js';
 import {getMapViewTargets} from './view-registry.js';
 import {prepareMapAnchor,resolveMapAnchor,getMapView,getPreparedPoint,getPreparedPointAvailability,getPreparedRouteAvailability} from '@neural-maps/core';
 import type {MapAnchor,MapFrame,MapResult,ResolvedMapAnchor,Position,JsonValue} from '@neural-maps/core';
@@ -10,6 +11,9 @@ export interface MapCompositionItem<T=unknown> {
   readonly id:string;readonly anchor:MapAnchor;readonly data:T;
   readonly width?:number;readonly height?:number;readonly offset?:Readonly<{x:number;y:number}>;
   readonly label?:string;readonly interactive?:boolean;
+  /** Keep a miniature within its rectangular view while the anchor is visible.
+   * In CSS pixels. Omit to keep the exact offset and clip at the view boundary. */
+  readonly edgePadding?:number;
   /** Optional line from the resolved anchor to the edge of an offset chart. */
   readonly connector?:false|Readonly<{
     stroke?:string;
@@ -19,7 +23,7 @@ export interface MapCompositionItem<T=unknown> {
   }>;
 }
 interface PreparedConnector {
-  readonly stroke:string|undefined;
+  readonly stroke?:string;
   readonly strokeWidth:number;
   readonly opacity:number;
   readonly dash:readonly number[];
@@ -46,7 +50,14 @@ export interface MapCompositionContext<T=unknown> {
   /** Use normal map activation and interaction rules for the current original anchor. */
   activateSource():MapResult<MapItemContext>;
 }
-export interface MapCompositionRenderer<T=unknown> {update(context:MapCompositionContext<T>):unknown;destroy():void;/** Self-contained vector SVG. Visible renderers without this capability make composed exports fail explicitly. */exportSvg?():string;}
+export interface MapCompositionRenderer<T=unknown> {
+  update(context:MapCompositionContext<T>):unknown;
+  destroy():void;
+  /** Outer radius of a centered circular plot in map CSS pixels. Otherwise connectors meet the item rectangle. */
+  readonly connectorRadius?:number|undefined;
+  /** Self-contained vector SVG. Visible renderers without this capability make composed exports fail explicitly. */
+  exportSvg?():string;
+}
 export interface MapCompositionOptions<T=unknown> {
   readonly mount:(element:HTMLElement,context:MapCompositionContext<T>)=>MapCompositionRenderer<T>;
   readonly trackSourceHover?:boolean;
@@ -89,20 +100,37 @@ function prepareConnector(item:MapCompositionItem):MapResult<PreparedConnector|u
       !Number.isFinite(descriptor.value)||descriptor.value<0||descriptor.value>1000)return bad();
     lengths.push(descriptor.value);
   }
-  return {status:'ok',value:Object.freeze({stroke,strokeWidth,opacity,dash:Object.freeze(lengths)})};
+  return {status:'ok',value:Object.freeze({...(stroke===undefined?{}:{stroke}),strokeWidth,opacity,dash:Object.freeze(lengths)})};
 }
-function chartPlacement(item:PreparedMapCompositionItem,anchor:ResolvedMapAnchor){
-  const {width,height,offset,connector}=item;
-  const x=anchor.x+offset.x-width/2,y=anchor.y+offset.y-height/2;
-  // The first intersection on the ray from the anchor to the chart center.
-  const delta=Math.max(Math.abs(offset.x)/(width/2),Math.abs(offset.y)/(height/2));
-  const line=connector&&delta>1&&connector.strokeWidth>0&&connector.opacity>0
-    ?{x1:anchor.x,y1:anchor.y,x2:anchor.x+offset.x*(1-1/delta),y2:anchor.y+offset.y*(1-1/delta)}
-    :undefined;
-  return {x,y,width,height,line};
+function chartPlacement(item:PreparedMapCompositionItem,anchor:ResolvedMapAnchor,frame:MapFrame){
+  const {width,height,edgePadding}=item;
+  let {offset}=item;
+  let x=anchor.x+offset.x-width/2,y=anchor.y+offset.y-height/2;
+  if(edgePadding!==undefined){
+    const bounds=frame.insets.find(inset=>inset.id===anchor.viewId)?.bounds;
+    const {left,top,right,bottom}=bounds??{left:0,top:0,right:frame.width,bottom:frame.height};
+    if(anchor.x<left||anchor.x>right||anchor.y<top||anchor.y>bottom)return;
+    // Reduce the requested margin symmetrically in small insets. Keep chart size stable.
+    const place=(value:number,min:number,max:number)=>{
+      const pad=Math.min(edgePadding,(max-min)/2);
+      return Math.max(min+pad,Math.min(value,max-pad));
+    };
+    x=place(x,left,right-width);
+    y=place(y,top,bottom-height);
+    offset={x:x+width/2-anchor.x,y:y+height/2-anchor.y};
+  }
+  return {x,y,width,height,offset};
+}
+function connectorLine(placement:NonNullable<ReturnType<typeof chartPlacement>>,anchor:ResolvedMapAnchor,radius?:number){
+  const {offset,width,height}=placement;
+  const delta=radius!==undefined&&radius>0&&radius<=Math.min(width,height)/2
+    ?Math.hypot(offset.x,offset.y)/radius
+    :Math.max(Math.abs(offset.x)/(width/2),Math.abs(offset.y)/(height/2));
+  if(delta<=1)return;
+  return {x1:anchor.x,y1:anchor.y,x2:anchor.x+offset.x*(1-1/delta),y2:anchor.y+offset.y*(1-1/delta)};
 }
 function lineAttributes(
-  line:NonNullable<ReturnType<typeof chartPlacement>['line']>,style:PreparedConnector,
+  line:NonNullable<ReturnType<typeof connectorLine>>,style:PreparedConnector,
   frame:MapFrame,left=0,top=0,scale=1,
 ){
   return {
@@ -122,9 +150,11 @@ function prepared<T>(items:readonly MapCompositionItem<T>[],max:number):MapResul
     const anchor=prepareMapAnchor(item.anchor);if(anchor.status==='invalid')return anchor;
     const width=item.width??80,height=item.height??80,x=item.offset?.x??0,y=item.offset?.y??0;
     if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0||width>2048||height>2048||!Number.isFinite(x)||!Number.isFinite(y)||item.interactive!==undefined&&typeof item.interactive!=='boolean'||item.label!==undefined&&(typeof item.label!=='string'||item.label.length>2000))return fail('INVALID_COMPOSITION_ITEM','Expected positive sizes up to 2048, finite offsets, a label and boolean interaction.');
+    const edgePadding=item.edgePadding;
+    if(edgePadding!==undefined&&(!Number.isFinite(edgePadding)||edgePadding<0))return fail('INVALID_COMPOSITION_ITEM','Expected non-negative, finite edge padding.');
     const connector=prepareConnector(item);
     if(connector.status==='invalid')return connector;
-    result.push(Object.freeze({id:item.id,anchor:anchor.value,data:item.data,width,height,offset:Object.freeze({x,y}),label:item.label??item.id,interactive:item.interactive??true,connector:connector.value}));
+    result.push(Object.freeze({id:item.id,anchor:anchor.value,data:item.data,width,height,...(edgePadding===undefined?{}:{edgePadding}),offset:Object.freeze({x,y}),label:item.label??item.id,interactive:item.interactive??true,...(connector.value?{connector:connector.value}:{})}));
   }return {status:'ok',value:Object.freeze(result)};
 }
 function sourceFor(anchor:MapAnchor,frame:MapFrame,snapshot:MapSnapshot):MapCompositionSource|undefined{
@@ -195,11 +225,13 @@ export function createMapComposition<T>(map:MapController,items:readonly MapComp
         const frame=map.getFrame(),snapshot=map.captureState(),retained=new Set<string>(),states:MapCompositionState['items'][number][]=[],usedGroups=new Set<string>();
         if(hoverFrame!==frame||hovered&&!mapInteractionRule(snapshot.options.interaction,hovered).hover)hovered=undefined;
         const revision=modelRevision;
+        const preceding=new Map<SVGGElement,SVGForeignObjectElement>();
         for(const item of models){
           retained.add(item.id);let entry=entries.get(item.id);const anchor=resolveMapAnchor(frame,item.anchor);
           if(anchor.status==='invalid'||!anchor.value){hide(entry);states.push(Object.freeze({id:item.id,status:'unresolved',viewId:undefined}));continue;}
           const resolved=anchor.value,screen=item.anchor.type==='pixel',destination=target(resolved.viewId,screen);
-          if(!destination){hide(entry);states.push(Object.freeze({id:item.id,status:'unresolved',viewId:resolved.viewId}));continue;}
+          const placement=chartPlacement(item,resolved,frame);
+          if(!destination||!placement){hide(entry);states.push(Object.freeze({id:item.id,status:'unresolved',viewId:resolved.viewId}));continue;}
           const key=JSON.stringify([resolved.viewId,screen]),view=getMapView(frame,resolved.viewId)!;let group=groups.get(key);
           if(!group){
             group={root:document.createElementNS(svgNS,'g'),connectors:document.createElementNS(svgNS,'g')};
@@ -217,7 +249,7 @@ export function createMapComposition<T>(map:MapController,items:readonly MapComp
             entry={node,host,renderer:undefined,remove:()=>{for(const name of events)node.removeEventListener(name,stop);}};entries.set(item.id,entry);
           }
           const inset=frame.insets.find(inset=>inset.id===resolved.viewId),ratio=inset?(inset.bounds.right-inset.bounds.left)/view.width:1,left=inset?.bounds.left??0,top=inset?.bounds.top??0;
-          const placement=chartPlacement(item,resolved),width=placement.width/ratio,height=placement.height/ratio;
+          const width=placement.width/ratio,height=placement.height/ratio;
           entry.node.removeAttribute('display');
           entry.node.setAttribute('x',String((placement.x-left)/ratio));
           entry.node.setAttribute('y',String((placement.y-top)/ratio));
@@ -229,15 +261,12 @@ export function createMapComposition<T>(map:MapController,items:readonly MapComp
           entry.host.setAttribute('aria-label',item.label);
           if(item.interactive)entry.host.removeAttribute('inert');
           else entry.host.setAttribute('inert','');
-          group.root.append(entry.node);
-          if(placement.line&&item.connector){
-            const line=entry.connector??=document.createElementNS(svgNS,'line');
-            line.setAttribute('data-map-composition-connector',item.id);
-            for(const [name,value] of Object.entries(lineAttributes(placement.line,item.connector,frame,left,top,ratio))){
-              line.setAttribute(name,String(value));
-            }
-            group.connectors.append(line);
-          }else entry.connector?.remove();
+          // Re-appending an already positioned foreignObject blurs its focused
+          // chart on every map redraw, including keyboard source activation.
+          const previous=preceding.get(group.root);
+          const followsPrevious=!previous||!!(previous.compareDocumentPosition(entry.node)&4); // DOCUMENT_POSITION_FOLLOWING
+          if(entry.node.parentNode!==group.root||!followsPrevious)group.root.append(entry.node);
+          preceding.set(group.root,entry.node);
           const source=sourceFor(item.anchor,frame,snapshot),reference=sourceReference(source,resolved,frame);
           const selected=source?.kind==='region'?snapshot.selectedId===source.id:source?.kind==='area'&&snapshot.selectedArea?.layerId===source.layerId&&snapshot.selectedArea?.featureId===source.id;
           const sourceHovered=reference!==undefined&&sameReference(reference,hovered);
@@ -253,6 +282,15 @@ export function createMapComposition<T>(map:MapController,items:readonly MapComp
             if(!entry.renderer){const mounted=options.mount(entry.host,context);if(!mounted||typeof mounted.update!=='function'||typeof mounted.destroy!=='function')throw Error('Composition mount must return update and destroy methods.');entry.renderer=mounted;if(destroyed){dispose(entry);break;}}
             else{const result=entry.renderer.update(context);if(result&&typeof result==='object'&&'status' in result&&result.status==='invalid')throw Error('Composition renderer rejected its update.');}
             if(destroyed)break;
+            const segment=item.connector&&connectorLine(placement,resolved,entry.renderer.connectorRadius);
+            if(segment&&item.connector&&item.connector.strokeWidth>0&&item.connector.opacity>0){
+              const line=entry.connector??=document.createElementNS(svgNS,'line');
+              line.setAttribute('data-map-composition-connector',item.id);
+              for(const [name,value] of Object.entries(lineAttributes(segment,item.connector,frame,left,top,ratio))){
+                line.setAttribute(name,String(value));
+              }
+              group.connectors.append(line);
+            }else entry.connector?.remove();
             states.push(Object.freeze({id:item.id,status:'visible',viewId:resolved.viewId}));
           }catch(error){dispose(entry);entries.delete(item.id);report('COMPOSITION_RENDER_FAILED',error);states.push(Object.freeze({id:item.id,status:'failed',viewId:resolved.viewId}));}
         }
@@ -284,14 +322,17 @@ export function createMapComposition<T>(map:MapController,items:readonly MapComp
       }
       for(const [i,item]of models.entries()){
         const resolved=resolveMapAnchor(frame,item.anchor);if(resolved.status==='invalid'||!resolved.value)continue;const anchor=resolved.value,entry=entries.get(item.id);
+        const placement=chartPlacement(item,anchor,frame);
+        if(!placement)continue;
         if(!entry?.renderer?.exportSvg)return fail('COMPOSITION_EXPORT_UNAVAILABLE','Visible composition '+item.id+' has no vector export capability.');
-        const placement=chartPlacement(item,anchor),input=entry.renderer.exportSvg();
+        const input=entry.renderer.exportSvg();
         if(destroyed||revision!==modelRevision||frame!==map.getFrame())return fail('COMPOSITION_EXPORT_MUTATED','A vector export callback changed its source or map.');
-        const safe=checkedVectorSvg(input,document,namespace+'-chart-'+i,placement.width,placement.height,placement.x,placement.y);
+        const safe=checkedVectorSvg(input,document,namespace+'-chart-'+i,placement.width,placement.height,placement.x,placement.y,entry.renderer.connectorRadius!==undefined);
         if(safe.status==='invalid')return safe;
         const index=frame.insets.findIndex(view=>view.id===anchor.viewId);
-        if(placement.line&&item.connector){
-          const attrs=Object.entries(lineAttributes(placement.line,item.connector,frame))
+        const segment=item.connector&&connectorLine(placement,anchor,entry.renderer.connectorRadius);
+        if(segment&&item.connector&&item.connector.strokeWidth>0&&item.connector.opacity>0){
+          const attrs=Object.entries(lineAttributes(segment,item.connector,frame))
             .map(([key,value])=>` ${key}="${escapeXml(String(value))}"`).join('');
           connectors.push(clipView(`<line data-map-composition-connector="${escapeXml(item.id)}"${attrs}/>`,index));
         }
@@ -322,13 +363,12 @@ export function createMapComposition<T>(map:MapController,items:readonly MapComp
 }
 
 /** A deliberately limited, self-contained SVG vocabulary; no HTML, scripts, stylesheets, animations or network resources. */
-function checkedVectorSvg(input:string,document:Document,prefix:string,width:number,height:number,x:number,y:number):MapResult<string>{
+function checkedVectorSvg(input:string,document:Document,prefix:string,width:number,height:number,x:number,y:number,circular:boolean):MapResult<string>{
   const invalid=(message:string)=>fail('UNSAFE_COMPOSITION_SVG',message);
   if(typeof input!=='string'||input.length>2_000_000||/<!(?!--)|<\?/u.test(input))return invalid('Expected bounded vector SVG without document/entity declarations.');
-  const Parser=(document.defaultView as Window&typeof globalThis|null)?.DOMParser;if(!Parser)return invalid('SVG export validation requires an XML parser.');
-  const parsed=new Parser().parseFromString(input,'image/svg+xml'),root=parsed.documentElement;
-  if(root?.localName!=='svg'||parsed.querySelector('parsererror')||[...parsed.childNodes].some(node=>node.nodeType!==1&&node.nodeType!==8&&!(node.nodeType===3&&!node.textContent?.trim()))||[...parsed.childNodes].filter(node=>node.nodeType===1).length!==1)return invalid('Expected one valid SVG root.');
   const tags=new Set(['svg','g','path','rect','circle','ellipse','line','polyline','polygon','text','tspan','title','desc','defs','clipPath','mask','linearGradient','radialGradient','stop','pattern','marker','use']);
+  const root=readVectorRoot(document,input,tags);
+  if(!root)return invalid('Expected one valid, self-contained SVG root.');
   const nodes=[root,...root.querySelectorAll('*')];if(nodes.length>50000)return invalid('Vector SVG exceeds the element budget.');const ids=new Map<string,string>();
   const numberPattern=/[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/giu,numericList=(value:string)=>value.match(numberPattern)?.map(Number)??[],bounded=(values:readonly number[])=>values.every(value=>Number.isFinite(value)&&Math.abs(value)<=1e12);
   const lengthAttributes=new Set(['x','y','x1','y1','x2','y2','cx','cy','r','rx','ry','width','height','dx','dy','stroke-width','stroke-dashoffset','stroke-dasharray','font-size','textlength','offset']);
@@ -349,6 +389,10 @@ function checkedVectorSvg(input:string,document:Document,prefix:string,width:num
     else if(name==='href'||name==='xlink:href'){if(!value.startsWith('#')||!ids.has(value.slice(1)))return invalid('SVG references must target IDs in the same miniature.');value='#'+ids.get(value.slice(1));}
     else if(name==='aria-labelledby'||name==='aria-describedby'){const references=value.trim().split(/\s+/u);if(references.some(id=>!ids.has(id)))return invalid('Accessible SVG references must target local IDs.');value=references.map(id=>ids.get(id)).join(' ');}
     let unsafe=false;value=value.replace(/url\s*\(([^)]*)\)/giu,(_,raw:string)=>{let target=raw.trim();if(target[0]==='"'&&target.at(-1)==='"'||target[0]==="'"&&target.at(-1)==="'")target=target.slice(1,-1);if(!target.startsWith('#')||!ids.has(target.slice(1))){unsafe=true;return '';}return 'url(#'+ids.get(target.slice(1))+')';});if(unsafe)return invalid('External SVG resources cannot be embedded in composed vector exports.');node.setAttribute(attribute.name,value);
+  }
+  // Intrinsic inline dimensions must not override the nested SVG's map viewport.
+  if(circular){
+    for(const property of ['width','height','max-width','background','background-color'])root.style?.removeProperty(property);
   }
   root.setAttribute('x',String(x));root.setAttribute('y',String(y));root.setAttribute('width',String(width));root.setAttribute('height',String(height));root.setAttribute('preserveAspectRatio','xMidYMid meet');root.setAttribute('overflow','hidden');return {status:'ok',value:root.outerHTML};
 }

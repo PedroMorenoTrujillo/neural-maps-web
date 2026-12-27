@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createServer} from 'node:http';
+import {browserCoverage} from './browser-coverage.mjs';
 import {build} from 'esbuild';
 
 const {chromium}=await import(process.env.NEURAL_MAPS_PLAYWRIGHT_MODULE??'playwright-core');
@@ -56,10 +57,11 @@ const owner=ok(createMapAccessibility(map,{
 window.testApi={ok,map,owner,data,getMapLabels,hitTestMap,sourceCoordinateToPixel,config,activated};
 </script>`;
 const results=[],errors=[];
+const coverage=browserCoverage(process.env.NEURAL_MAPS_V8_COVERAGE_DIRECTORY);
 let browser,server;
 try{
   const output=join(directory,'sdk.js');
-  await build({absWorkingDir:root,bundle:true,format:'esm',target:'es2022',outfile:output,stdin:{resolveDir:root,contents:`
+  await build({absWorkingDir:root,external:coverage?.external,bundle:true,format:'esm',target:'es2022',outfile:output,stdin:{resolveDir:root,contents:`
     export {createMap} from '@neural-maps/web/map';
     export {getMapLabels} from '@neural-maps/web/ssr';
     export {createMapAccessibility} from '@neural-maps/web/accessibility';
@@ -67,7 +69,7 @@ try{
   `}});
   const bundle=await readFile(output);
   server=createServer((request,response)=>{
-    if(request.url==='/'){response.setHeader('Content-Type','text/html');response.end(html);}
+    if(request.url==='/'){response.setHeader('Content-Type','text/html');response.end(coverage?.document(html)??html);}
     else if(request.url==='/sdk.js'){response.setHeader('Content-Type','text/javascript');response.end(bundle);}
     else response.writeHead(404).end();
   });
@@ -78,6 +80,7 @@ try{
   const external=[];
   page.on('pageerror',error=>errors.push(error.message));
   page.on('request',request=>{if(!request.url().startsWith(origin+'/'))external.push(request.url());});
+  await coverage?.start(page,origin);
   await page.goto(origin);
   await page.waitForFunction(()=>Boolean(window.testApi));
 
@@ -206,6 +209,7 @@ try{
   results.push({enlargedText:true,forcedColors:true,minimumTargets:true,emulatedTap:true,focusReturnedOnDestroy:true,zoom});
   assert.deepEqual(errors,[]);
   assert.deepEqual(external,[]);
+  await coverage?.stop(page);await coverage?.write();
   const report={schema:'neural-maps-label-accessibility-browser/1',browser:browser.version(),results,errors,external,limits:'Author-created geometry in headless Chromium. Enlarged root text, forced colors and touch are emulated. Physical touch, assistive technology and WCAG require separate testing.'};
   if(process.env.NEURAL_MAPS_LABEL_A11Y_REPORT)await writeFile(process.env.NEURAL_MAPS_LABEL_A11Y_REPORT,JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report,null,2));

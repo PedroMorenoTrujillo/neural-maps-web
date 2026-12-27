@@ -1,3 +1,4 @@
+import {formatLegendNumber as number} from './number-format.js';
 import {describeBubbleScale,estimateLabelWidth,isPreparedPointImage,pointSymbolPath} from '@neural-maps/core';
 import type {BubbleScaleDescription,BubbleScaleDescriptionOptions,MapFrame,MapResult} from '@neural-maps/core';
 import type {MapOptions} from './types.js';
@@ -37,8 +38,7 @@ export type BubbleLegendMapOptions=MapOptions&Readonly<{bubbleLegend?:MapBubbleL
 const invalid=(message:string,path='options.bubbleLegend'):MapResult<never>=>({status:'invalid',diagnostic:{code:'INVALID_BUBBLE_LEGEND',message,path}});
 const finite=(value:unknown):value is number=>typeof value==='number'&&Number.isFinite(value);
 const plain=(value:unknown):boolean=>!!value&&typeof value==='object'&&!Array.isArray(value)&&(Object.getPrototypeOf(value)===Object.prototype||Object.getPrototypeOf(value)===null);
-const numberFormat=new Intl.NumberFormat('es',{maximumSignificantDigits:6}),scientific=new Intl.NumberFormat('es',{maximumSignificantDigits:6,notation:'scientific'});
-const number=(value:number)=>(Math.abs(value)>=1e6||value!==0&&Math.abs(value)<1e-4?scientific:numberFormat).format(value);
+
 export function validateBubbleLegend(options:BubbleLegendMapOptions):MapResult<true>{
   const config=options.bubbleLegend;if(config===undefined||config===false)return {status:'ok',value:true};if(!plain(config))return invalid('Expected bubble legend options or false.');
   if(config.orientation!==undefined&&!['horizontal','vertical'].includes(config.orientation)||config.position!==undefined&&!['top-left','top-right','bottom-left','bottom-right'].includes(config.position))return invalid('Invalid legend orientation or position.');

@@ -2,9 +2,17 @@ import {visitPointLayer,isPreparedPointImage} from '@neural-maps/core';
 import type {MapFrame,MapResult} from '@neural-maps/core';
 import type {MapItemKind} from './types.js';
 import {escapeXml as escape} from './xml.js';
-export type MapPatternKind='dots'|'stripes'|'crosshatch'|'grid';
+export type MapPatternKind='dots'|'stripes'|'crosshatch'|'grid'|'image';
+export interface MapPatternImage {
+  readonly width:number;
+  readonly height:number;
+  /** Row-major pixels as six-digit RGB colors or null for transparent pixels. */
+  readonly pixels:readonly (string|null)[];
+}
 export interface MapPatternDefinition {
-  readonly id:string;readonly kind:MapPatternKind;readonly foreground:string;
+  readonly id:string;readonly kind:MapPatternKind;readonly foreground?:string;
+  /** Required for image patterns. Images are repeated as a bounded tile. */
+  readonly image?:MapPatternImage;
   /** Null leaves the space between marks transparent; default is white. */
   readonly background?:string|null;readonly size?:number;readonly strokeWidth?:number;readonly rotation?:number;
 }
@@ -52,7 +60,7 @@ interface State {readonly definitions:ReadonlyMap<string,PreparedMapPattern>;rea
 const states=new WeakMap<PreparedMapPatterns,State>();
 const compiledInputs=new WeakMap<object,{readonly key:string;readonly registry:PreparedMapPatterns}>();
 const kinds:readonly MapItemKind[]=['region','area','tile','point','bubble','cluster','route','marker'];
-const motifKinds:readonly MapPatternKind[]=['dots','stripes','crosshatch','grid'];
+const motifKinds:readonly MapPatternKind[]=['dots','stripes','crosshatch','grid','image'];
 class PatternError extends Error {constructor(readonly code:string,message:string,readonly path:string){super(message);}}
 const fail=(code:string,message:string,path:string):never=>{throw new PatternError(code,message,path);};
 const invalid=(error:unknown):MapResult<never>=>({status:'invalid',diagnostic:error instanceof PatternError?{code:error.code,message:error.message,path:error.path}:{code:'INVALID_PATTERN',message:'Unable to prepare or render map patterns.',path:'patterns'}});
@@ -76,6 +84,27 @@ function primitives(kind:MapPatternKind,size:number,width:number,foreground:stri
   else items.push({kind:'line',x1:size/2,y1:0,x2:size/2,y2:size,stroke:foreground,strokeWidth:width},{kind:'line',x1:0,y1:size/2,x2:size,y2:size/2,stroke:foreground,strokeWidth:width});
   return Object.freeze(items.map(freezePrimitive));
 }
+function imagePrimitives(input:unknown,size:number,background:string|null,path:string):readonly PatternPrimitive[]{
+  const image=record(input,path);
+  const width=number(image.width,0,1,32,path+'.width',true);
+  const height=number(image.height,0,1,32,path+'.height',true);
+  const pixels=array(image.pixels,path+'.pixels',width*height);
+  if(pixels.length!==width*height)return fail('INVALID_PATTERN_IMAGE','The image needs exactly width × height pixels.',path+'.pixels');
+  const colors=pixels.map((pixel,index)=>pixel===null?null:color(pixel,path+'.pixels['+index+']'));
+  const stepX=size/width,stepY=size/height;
+  const items:PatternPrimitive[]=background===null?[]:[{kind:'rect',x:0,y:0,width:size,height:size,fill:background}];
+  for(let y=0;y<height;y++){
+    let from=0;
+    while(from<width){
+      const fill=colors[y*width+from]!;
+      let next=from+1;
+      while(next<width&&colors[y*width+next]===fill)next++;
+      if(fill!==null)items.push({kind:'rect',x:from*stepX,y:y*stepY,width:(next-from)*stepX,height:stepY,fill});
+      from=next;
+    }
+  }
+  return Object.freeze(items.map(freezePrimitive));
+}
 const ruleKey=(kind:MapItemKind|undefined,layerId:string|undefined,itemId:string|undefined,viewId:string|undefined)=>JSON.stringify([kind??null,layerId??null,itemId??null,viewId??null]);
 const empty:PreparedMapPatterns=Object.freeze({schema:'neural-map-patterns/1',enabled:false,definitions:Object.freeze([]),assignments:Object.freeze([]),resolve:undefined,tilePixels:0,maxResolvedItems:0});states.set(empty,{definitions:new Map(),rules:new Map(),masks:Object.freeze([])});
 export const isPreparedMapPatterns=(value:unknown):value is PreparedMapPatterns=>!!value&&typeof value==='object'&&states.has(value as PreparedMapPatterns);
@@ -87,9 +116,9 @@ export function prepareMapPatterns(options:MapPatternOptions|PreparedMapPatterns
   const definitions=new Map<string,PreparedMapPattern>();let tilePixels=0;
   for(const [index,raw] of array(config.definitions,'patterns.definitions',maxPatterns).entries()){
     const path='patterns.definitions['+index+']',value=record(raw,path),patternId=id(value.id,path+'.id');if(definitions.has(patternId))return fail('DUPLICATE_PATTERN_ID','Pattern IDs must be unique.',path+'.id');if(!motifKinds.includes(value.kind as MapPatternKind))return fail('INVALID_PATTERN_KIND','Unsupported pattern motif.',path+'.kind');
-    const kind=value.kind as MapPatternKind,size=number(value.size,8,2,128,path+'.size',true),strokeWidth=number(value.strokeWidth,kind==='dots'?1.5:1,.25,size/2,path+'.strokeWidth'),angle=number(value.rotation,0,-360,360,path+'.rotation'),rotation=(angle%360+360)%360,foreground=color(value.foreground,path+'.foreground'),background=value.background===null?null:color(value.background??'#ffffff',path+'.background');
+    const kind=value.kind as MapPatternKind,size=number(value.size,8,2,128,path+'.size',true),strokeWidth=number(value.strokeWidth,kind==='dots'?1.5:1,.25,size/2,path+'.strokeWidth'),angle=number(value.rotation,0,-360,360,path+'.rotation'),rotation=(angle%360+360)%360,foreground=color(kind==='image'?(value.foreground??'#000000'):value.foreground,path+'.foreground'),background=value.background===null||kind==='image'&&value.background===undefined?null:color(value.background??'#ffffff',path+'.background');
     tilePixels+=size*size;if(tilePixels>maxTilePixels)return fail('PATTERN_PIXEL_BUDGET_EXCEEDED','Pattern tiles exceed the configured pixel budget.','patterns.definitions');
-    definitions.set(patternId,Object.freeze({id:patternId,kind,foreground,background,size,strokeWidth,rotation,primitives:primitives(kind,size,strokeWidth,foreground,background)}));
+    definitions.set(patternId,Object.freeze({id:patternId,kind,foreground,background,size,strokeWidth,rotation,primitives:kind==='image'?imagePrimitives(value.image,size,background,path+'.image'):primitives(kind,size,strokeWidth,foreground,background)}));
   }
   const assignments:MapPatternAssignment[]=[],rules=new Map<string,RuleEntry>(),masks=new Set<number>();
   for(const [index,raw] of array(config.assignments??[],'patterns.assignments',10000).entries()){
@@ -97,7 +126,7 @@ export function prepareMapPatterns(options:MapPatternOptions|PreparedMapPatterns
     const rule:MapPatternAssignment=Object.freeze({patternId,...(value.kind===undefined?{}:{kind:value.kind as MapItemKind}),...(value.layerId===undefined?{}:{layerId:text(value.layerId,path+'.layerId')}),...(value.id===undefined?{}:{id:text(value.id,path+'.id')}),...(value.viewId===undefined?{}:{viewId:text(value.viewId,path+'.viewId')})});
     assignments.push(rule);masks.add((rule.kind===undefined?0:1)|(rule.layerId===undefined?0:2)|(rule.id===undefined?0:4)|(rule.viewId===undefined?0:8));const key=ruleKey(rule.kind,rule.layerId,rule.id,rule.viewId);if(!rules.has(key))rules.set(key,{index,patternId});
   }
-  const key=JSON.stringify([config.enabled!==false,maxResolvedItems,[...definitions.values()].map(pattern=>[pattern.id,pattern.kind,pattern.foreground,pattern.background,pattern.size,pattern.strokeWidth,pattern.rotation]),assignments.map(rule=>[rule.patternId,rule.kind,rule.layerId,rule.id,rule.viewId])]),prior=compiledInputs.get(options);if(prior?.key===key&&prior.registry.resolve===config.resolve)return prior.registry;
+  const key=JSON.stringify([config.enabled!==false,maxResolvedItems,[...definitions.values()].map(pattern=>[pattern.id,pattern.kind,pattern.foreground,pattern.background,pattern.size,pattern.strokeWidth,pattern.rotation,pattern.kind==='image'?pattern.primitives:null]),assignments.map(rule=>[rule.patternId,rule.kind,rule.layerId,rule.id,rule.viewId])]),prior=compiledInputs.get(options);if(prior?.key===key&&prior.registry.resolve===config.resolve)return prior.registry;
   const registry:PreparedMapPatterns=Object.freeze({schema:'neural-map-patterns/1',enabled:config.enabled!==false,definitions:Object.freeze([...definitions.values()]),assignments:Object.freeze(assignments),resolve:config.resolve as MapPatternOptions['resolve'],tilePixels,maxResolvedItems});states.set(registry,{definitions,rules,masks:Object.freeze([...masks])});compiledInputs.set(options,{key,registry});return registry;
 });}
 function stateOf(registry:PreparedMapPatterns):State{const state=registry&&states.get(registry);if(!state)return fail('UNPREPARED_PATTERNS','Call prepareMapPatterns first.','patterns');return state;}
@@ -162,10 +191,14 @@ export function planMapPatterns(frame:MapFrame,options:MapPatternOptions|Prepare
 export function getFrameMapPatterns(frame:MapFrame):PreparedMapPatterns{return framePatterns.get(frame)?.registry??empty;}
 export function getFramePatternRevision(frame:MapFrame):unknown{const planned=framePatterns.get(frame);return planned?.registry.resolve?planned:planned?.registry??empty;}
 /** Reuse preflighted callback results so painting/export cannot re-run mutable user code. */
-export function getFramePattern(frame:MapFrame,item:MapPatternContext):MapResult<PreparedMapPattern|undefined>{return attempt(()=>{
+function readFramePattern(frame:MapFrame,item:MapPatternContext):PreparedMapPattern|undefined{
   const planned=framePatterns.get(frame);if(!planned||!planned.registry.enabled)return;const state=stateOf(planned.registry);if(planned.bindings){const key=itemKey(item);if(!planned.bindings.has(key))return fail('UNPLANNED_PATTERN_ITEM','The item was not included in pattern preflight.','patterns.context');const chosen=planned.bindings.get(key);return chosen===null?undefined:state.definitions.get(chosen!);}return resolve(planned.registry,state,item);
+}
+export function getFramePattern(frame:MapFrame,item:MapPatternContext):MapResult<PreparedMapPattern|undefined>{return attempt(()=>readFramePattern(frame,item));}
+export function getFramePatternFill(frame:MapFrame,item:MapPatternContext,namespace:string,fallbackColor:string):MapResult<string>{return attempt(()=>{
+  const pattern=readFramePattern(frame,item);
+  return pattern?'url(#'+svgId(namespace,pattern.id)+')':fallback(fallbackColor);
 });}
-export function getFramePatternFill(frame:MapFrame,item:MapPatternContext,namespace:string,fallbackColor:string):MapResult<string>{const pattern=getFramePattern(frame,item);if(pattern.status==='invalid')return pattern;return attempt(()=>pattern.value?'url(#'+svgId(namespace,pattern.value.id)+')':fallback(fallbackColor));}
 
 const paintedDefinitions=new WeakMap<SVGSVGElement,{readonly registry:PreparedMapPatterns;readonly namespace:string}>();
 /** Replace only this view's owned defs; coastline and point nodes retain their identities. */

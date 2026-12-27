@@ -10,26 +10,28 @@ export function createPointHover(root:HTMLElement){
   let group:SVGGElement|undefined;
   let activeFrame:MapFrame|undefined;
   let active:MapItemContext|undefined;
+  let keyboard=false;
 
   function clear(){
     group?.remove();
     activeFrame=undefined;
     active=undefined;
   }
-  function update(frame:MapFrame,item:MapItemContext|undefined){
+  function update(frame:MapFrame,item:MapItemContext|undefined,focus=false){
     if(!item?.layerId){clear();return;}
     const tile=item.kind==='tile',appearance=getFrameMapAppearance(frame);
-    const style=tile?appearance.tileHover:appearance.pointHover;
+    // Bracket navigation also works on Canvas/WebGL, where there is no SVG target to focus.
+    const style=focus?{stroke:appearance.accentColor,strokeWidth:3}:tile?appearance.tileHover:appearance.pointHover;
     if(!style||(!tile&&item.kind!=='point'&&item.kind!=='bubble'&&item.kind!=='cluster')){clear();return;}
     const view=getMapViewTargets(root,item.viewId);
     const geometry=view?.foreground?.querySelector('[data-map-overlay-geometry]');
     if(!view||!geometry){clear();return;}
-    if(activeFrame===frame&&active?.id===item.id&&active.layerId===item.layerId&&active.viewId===item.viewId&&active.kind===item.kind&&group?.parentNode===geometry)return;
+    if(keyboard===focus&&activeFrame===frame&&active?.id===item.id&&active.layerId===item.layerId&&active.viewId===item.viewId&&active.kind===item.kind&&group?.parentNode===geometry)return;
     // Tile contexts already carry camera-transformed geometry in the main view.
     // Points in an inset need the original local glyph rather than root pixels.
     const outline=tile
       ? {tag:'path',attributes:{d:item.tile.path,'fill-rule':'evenodd'}}
-      : pointGeometry(view.frame,item.layerId,item.id,item.kind,appearance.pointHover!.padding);
+      : pointGeometry(view.frame,item.layerId,item.id,item.kind,focus?0:appearance.pointHover!.padding);
     if(!outline){clear();return;}
     group??=root.ownerDocument.createElementNS(ns,'g');
     let shape=group.firstElementChild;
@@ -40,6 +42,9 @@ export function createPointHover(root:HTMLElement){
     // A transformed vector point and a tile can both reuse this path node.
     if(tile)shape.removeAttribute('transform');
     for(const [key,value] of Object.entries(outline.attributes))shape.setAttribute(key,value);
+    keyboard=focus;
+    if(focus)shape.setAttribute('stroke-dasharray','5 3');
+    else shape.removeAttribute('stroke-dasharray');
     shape.setAttribute('fill','none');
     shape.setAttribute('stroke',style.stroke);
     shape.setAttribute('stroke-width',String(style.strokeWidth));
@@ -57,7 +62,7 @@ export function createPointHover(root:HTMLElement){
     activeFrame=frame;
     active=item;
   }
-  return {clear,update,repaint(frame:MapFrame){if(activeFrame!==frame)clear();else update(frame,active);}};
+  return {clear,update,repaint(frame:MapFrame){if(activeFrame!==frame)clear();else update(frame,active,keyboard);}};
 }
 
 function pointGeometry(frame:MapFrame,layerId:string,id:string,kind:MapItemContext['kind'],padding:number){

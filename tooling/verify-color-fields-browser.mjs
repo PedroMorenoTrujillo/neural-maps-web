@@ -1,6 +1,7 @@
 // Real browser acceptance using owned synthetic measurement fixtures only.
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
+import {browserCoverage} from './browser-coverage.mjs';
 import {writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
@@ -239,14 +240,15 @@ window.inspectTile=()=>{
 };
 window.ready=true;
 `;
-const result=await build({absWorkingDir:root,stdin:{contents:fixture,resolveDir:root,sourcefile:'browser-color-fields.js'},bundle:true,format:'esm',platform:'browser',target:'es2022',write:false});
+const coverage=browserCoverage(process.env.NEURAL_MAPS_V8_COVERAGE_DIRECTORY);
+const result=await build({absWorkingDir:root,stdin:{contents:fixture,resolveDir:root,sourcefile:'browser-color-fields.js'},external:coverage?.external,bundle:true,format:'esm',platform:'browser',target:'es2022',write:false});
 const bundle=result.outputFiles[0].contents;
 const html='<!doctype html><html lang="es"><meta charset="UTF-8"><body style="margin:20px"><div id="host" style="width:860px"></div><script type="module" src="/fixture.js"></script></body></html>';
 const errors=[],external=[];
 let browser;
 const server=createServer((req,res)=>{
   if(req.url==='/fixture.js'){res.setHeader('Content-Type','text/javascript');res.end(bundle);}
-  else if(req.url==='/'){res.setHeader('Content-Type','text/html');res.end(html);}
+  else if(req.url==='/'){res.setHeader('Content-Type','text/html');res.end(coverage?.document(html)??html);}
   else res.writeHead(404).end();
 });
 try{
@@ -256,6 +258,7 @@ try{
   const page=await browser.newPage({viewport:{width:1100,height:900}});
   page.on('pageerror',error=>errors.push(error.message));
   page.on('request',req=>{if(/^https?:/.test(req.url())&&!req.url().startsWith(origin+'/'))external.push(req.url());});
+  await coverage?.start(page,origin);
   await page.goto(origin);
   await page.waitForFunction(()=>window.ready);
   const heatmap=await page.evaluate(()=>prepareHeat());
@@ -317,6 +320,7 @@ try{
   }
   assert.deepEqual(errors,[]);
   assert.deepEqual(external,[]);
+  await coverage?.stop(page);await coverage?.write();
   const report={browser:browser.version(),bundleSha256:createHash('sha256').update(bundle).digest('hex'),heatmap,projections,legends,categoricalToggle:true,planar,routes,patterns,tiles,errors,external};
   await writeFile(reportFile,JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report,null,2));

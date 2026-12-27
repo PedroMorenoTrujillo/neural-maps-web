@@ -39,6 +39,39 @@ test('a raster exceeding the decoded dimension budget is rejected before canvas 
   assert(images.every(image=>image.src===''));
 });
 
+test('ready raster fallback tiles survive the last incoming fade and release after it finishes', async t => {
+  const {host,window}=setup();
+  const animations=[];
+  const proto=window.SVGElement.prototype;
+  const original=Object.getOwnPropertyDescriptor(proto,'animate');
+  Object.defineProperty(proto,'animate',{configurable:true,value(){
+    let finish;
+    const finished=new Promise(resolve=>{finish=resolve;});
+    const animation={finished,finish,cancel:finish};
+    animations.push(animation);
+    return animation;
+  }});
+  const map=unwrap(createMap(host,data,{projection:'mercator',rasterLayers:[layer()]}));
+  t.after(()=>{
+    map.destroy();
+    if(original)Object.defineProperty(proto,'animate',original);
+    else delete proto.animate;
+  });
+  const active=()=>[...host.querySelectorAll('[data-raster-tile]')];
+  const fallback=()=>host.querySelectorAll('[data-raster-fallback-tile]').length;
+  for(const tile of active())tile.dispatchEvent(new window.Event('load'));
+  map.zoomBy(2);
+  assert.ok(fallback()>0);
+  for(const tile of active())tile.dispatchEvent(new window.Event('load'));
+  assert.ok(animations.length>0);
+  for(const animation of animations.slice(0,-1))animation.finish();
+  await Promise.resolve();
+  assert.ok(fallback()>0);
+  animations.at(-1).finish();
+  await Promise.resolve();
+  assert.equal(fallback(),0);
+});
+
 test('one ready raster level follows zoom, stays during errors, and can return without fresh nodes',()=>{
   const {host,window}=setup(),prepared=layer(),events=[];
   const map=unwrap(createMap(host,data,{

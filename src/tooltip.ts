@@ -5,6 +5,7 @@ import {getFrameMapAppearance} from './appearance.js';
 import {sharedTooltipQuery} from './shared-tooltip.js';
 import {mapInteractionRule} from './interaction.js';
 import {readTooltipContent,tooltipContentFragment} from './tooltip-content.js';
+import {clampTooltip,placeTooltip,tooltipGeometry} from './tooltip-placement.js';
 const invalid=(message:string):MapResult<never>=>({status:'invalid',diagnostic:{code:'INVALID_TOOLTIP_OPTIONS',message,path:'options.tooltip'}});
 const emptyShared:MapQueryOptions=Object.freeze({});
 const queryKinds=new Set(['region','area','tile','point','bubble','cluster','route','marker']);
@@ -44,10 +45,13 @@ export function validateTooltip(options:MapOptions):MapResult<true>{
   if(options.tooltip===undefined)return {status:'ok',value:true};
   if(!plainRecord(options.tooltip))return invalid('Expected tooltip options with plain data properties.');
   const value=options.tooltip as MapTooltipOptions;
+  if(value.outside!==undefined&&typeof value.outside!=='boolean')return invalid('outside must be boolean.');
   if(value.nullFormatter!==undefined&&typeof value.nullFormatter!=='function'||!validFormatterRules(value.kinds,true)||!validFormatterRules(value.layers,false))return invalid('Expected bounded tooltip formatter rules by kind or layer.');
   for(const key of ['showDelay','hideDelay','stickOnContact'] as const){const descriptor=Object.getOwnPropertyDescriptor(value,key);if(descriptor?!('value'in descriptor):key in value)return invalid('Tooltip timing options must be own data properties.');}
   for(const delay of [value.showDelay,value.hideDelay])if(delay!==undefined&&(!Number.isInteger(delay)||delay<0||delay>60000))return invalid('Tooltip delays must be integer milliseconds from 0 to 60000.');
   if(value.stickOnContact!==undefined&&typeof value.stickOnContact!=='boolean')return invalid('stickOnContact must be boolean.');
+  if(value.placement!==undefined&&!['auto','top','right','bottom','left'].includes(value.placement))return invalid('Expected auto, top, right, bottom or left tooltip placement.');
+  if(value.positioner!==undefined&&typeof value.positioner!=='function')return invalid('The tooltip positioner must be a function.');
   if(value.enabled!==undefined&&typeof value.enabled!=='boolean'||value.touch!==undefined&&typeof value.touch!=='boolean'||value.position!==undefined&&!['pointer','point','fixed'].includes(value.position)||value.fixedPosition!==undefined&&!['top-left','top-right','bottom-left','bottom-right'].includes(value.fixedPosition)||value.offset!==undefined&&(!Number.isFinite(value.offset)||value.offset<0||value.offset>200)||value.maxWidth!==undefined&&(!Number.isFinite(value.maxWidth)||value.maxWidth<32||value.maxWidth>1000)||value.formatter!==undefined&&typeof value.formatter!=='function'||!validShared(value.shared)||value.sharedFormatter!==undefined&&typeof value.sharedFormatter!=='function'||value.onError!==undefined&&typeof value.onError!=='function')return invalid('Invalid tooltip positioning, formatter or dimensions.');return {status:'ok',value:true};
 }
 /** Structured runs style text nodes only. A formatter cannot inject executable markup. */
@@ -55,13 +59,61 @@ export function mapTooltip(element:HTMLElement,viewport:HTMLElement,frame:()=>Ma
   type Request=Readonly<{context:MapItemContext|undefined;anchor:XY|undefined;pointer?:XY;target?:Element;sample?:XY}>;
   type Pending=Readonly<{request:Request;frame:MapFrame;config:MapOptions['tooltip'];interaction:MapOptions['interaction'];generation:number;key:string}>;
   let owner:Element|undefined,timer:ReturnType<typeof setTimeout>|undefined,timerKind:'show'|'hide'|undefined,pending:Pending|undefined,generation=0,disposed=false,inContact=false;const shared=sharedTooltipQuery();
+  let nativeTitle:{region:Element;title:Element;label:string|undefined;addedRole:boolean}|undefined;
   const visible=()=>element.style.display==='block';
   const usable=()=>!disposed&&alive();
+  const browser=element.ownerDocument.defaultView;
+  let portal=false;
+  let reposition:(()=>void)|undefined;
+  const viewportMoved=(event:Event)=>{
+    const target=event.target;
+    if(target&&'nodeType' in target&&element.contains(target as Node))return;
+    if(reposition)reposition();else hide();
+  };
+  function setPortal(next:boolean){
+    if(next===portal)return;
+    portal=next;
+    if(next){
+      element.ownerDocument.body.append(element);
+      browser?.addEventListener('scroll',viewportMoved,true);
+      browser?.addEventListener('resize',viewportMoved);
+      browser?.visualViewport?.addEventListener('scroll',viewportMoved);
+      browser?.visualViewport?.addEventListener('resize',viewportMoved);
+    }else{
+      browser?.removeEventListener('scroll',viewportMoved,true);
+      browser?.removeEventListener('resize',viewportMoved);
+      browser?.visualViewport?.removeEventListener('scroll',viewportMoved);
+      browser?.visualViewport?.removeEventListener('resize',viewportMoved);
+      viewport.append(element);
+    }
+    element.style.position=next?'fixed':'absolute';
+    element.style.zIndex=next?'1000':'3';
+  }
   function cancel(){if(timer!==undefined)clearTimeout(timer);timer=undefined;timerKind=undefined;pending=undefined;}
   function current(request:Pending){return usable()&&request.generation===generation&&request.frame===frame()&&request.config===options().tooltip&&request.interaction===options().interaction;}
 
-  function detach(){if(!owner)return;const ids=(owner.getAttribute('aria-describedby')??'').split(/\s+/).filter(id=>id&&id!==element.id);if(ids.length)owner.setAttribute('aria-describedby',ids.join(' '));else owner.removeAttribute('aria-describedby');owner=undefined;}
-  function hide(){generation++;cancel();inContact=false;element.style.pointerEvents='none';element.style.display='none';element.removeAttribute('data-tooltip-truncated');element.removeAttribute('data-tooltip-count');shared.clear();detach();}
+  function replaceRegionTitle(region:Element|null){
+    if(region===nativeTitle?.region)return;
+    if(nativeTitle){
+      const {region,title,label,addedRole}=nativeTitle;
+      if(addedRole&&region.getAttribute('role')==='img')region.removeAttribute('role');
+      region.append(title);
+      if(label!==undefined&&region.getAttribute('aria-label')===label)region.removeAttribute('aria-label');
+      nativeTitle=undefined;
+    }
+    const title=region?.querySelector(':scope > title');
+    if(region&&title){
+      // Keep the accessible name while the SDK tooltip supplies the visual content.
+      const label=region.hasAttribute('aria-label')?undefined:title.textContent??'';
+      const addedRole=!region.hasAttribute('role');
+      if(addedRole)region.setAttribute('role','img');
+      if(label!==undefined)region.setAttribute('aria-label',label);
+      title.remove();
+      nativeTitle={region,title,label,addedRole};
+    }
+  }
+  function detach(){replaceRegionTitle(null);if(!owner)return;const ids=(owner.getAttribute('aria-describedby')??'').split(/\s+/).filter(id=>id&&id!==element.id);if(ids.length)owner.setAttribute('aria-describedby',ids.join(' '));else owner.removeAttribute('aria-describedby');owner=undefined;}
+  function hide(){generation++;cancel();reposition=undefined;inContact=false;element.style.pointerEvents='none';element.style.display='none';element.removeAttribute('data-tooltip-truncated');element.removeAttribute('data-tooltip-count');element.removeAttribute('data-tooltip-placement');shared.clear();detach();setPortal(false);}
   function error(code:string,message:string){hide();if(!alive())return;const diagnostic:MapDiagnostic=Object.freeze({code,message,path:'options.tooltip'});try{options().tooltip?.onError?.(diagnostic);}catch{/* Tooltip observers cannot interrupt input events. */}}
   function render({context,anchor,pointer,target,sample}:Request,token:number){
     const currentFrame=frame(),config=options().tooltip,interaction=options().interaction;const active=()=>usable()&&generation===token&&frame()===currentFrame&&options().tooltip===config&&options().interaction===interaction;if(!usable()||config?.enabled===false||!mapInteractionRule(interaction).tooltip||!config?.shared&&context&&!mapInteractionRule(interaction,context).tooltip){hide();return;}
@@ -81,16 +133,59 @@ export function mapTooltip(element:HTMLElement,viewport:HTMLElement,frame:()=>Ma
     if(content===null||content===false){hide();return;}const parsed=readTooltipContent(content,!!sharedContext);if(parsed.status==='invalid'){error(parsed.diagnostic.code,parsed.diagnostic.message);return;}
     let fragment:DocumentFragment;try{fragment=tooltipContentFragment(element.ownerDocument,parsed.value);}catch{error('INVALID_TOOLTIP_CONTENT','Unable to render tooltip text.');return;}
     if(!active())return;
+    const clientPointer=pointer&&Number.isFinite(pointer.x)&&Number.isFinite(pointer.y)?pointer:undefined;
+    const mode=config?.position??(clientPointer?'pointer':'point');
+    const mapAnchor=anchor??sharedContext?.pixel;
+    element.style.overflow=config?.stickOnContact?'auto':'hidden';element.style.overflowWrap='anywhere';element.style.whiteSpace='pre-line';element.style.boxSizing='border-box';
     element.style.pointerEvents=config?.stickOnContact?'auto':'none';element.replaceChildren(fragment);
+    const place=()=>positionTooltip(currentFrame,config,mode,mapAnchor,clientPointer,active);
+    if(!place())return;
+    reposition=mode==='pointer'?undefined:()=>{if(active())place();};
     if(sharedContext){element.setAttribute('data-tooltip-count',String(sharedContext.items.length));element.setAttribute('data-tooltip-truncated',String(sharedContext.truncated));}else{element.removeAttribute('data-tooltip-count');element.removeAttribute('data-tooltip-truncated');}
-    if(owner!==target)detach();owner=target;if(owner){const ids=new Set((owner.getAttribute('aria-describedby')??'').split(/\s+/).filter(Boolean));ids.add(element.id);owner.setAttribute('aria-describedby',[...ids].join(' '));}
-    const box=viewport.getBoundingClientRect(),drawing=bounds(),width=box.width||drawing.width||frame().width,height=box.height||drawing.height||frame().height,gap=config?.offset??12;
-    element.style.maxWidth=Math.max(1,Math.min(config?.maxWidth??240,width-16))+'px';element.style.maxHeight=Math.max(1,height-16)+'px';element.style.overflow='hidden';element.style.whiteSpace='pre-line';element.style.boxSizing='border-box';element.style.display='block';
-    const measured=element.getBoundingClientRect(),w=Math.min(width-16,measured.width||Math.min(config?.maxWidth??240,width-16)),h=Math.min(height-16,measured.height||48),position=config?.position??(pointer?'pointer':'point');
-    const projected=anchor?{x:drawing.left-box.left+anchor.x*(drawing.width||frame().width)/frame().width,y:drawing.top-box.top+anchor.y*(drawing.height||frame().height)/frame().height}:undefined;
-    const p=position==='pointer'&&pointer?{x:pointer.x-box.left,y:pointer.y-box.top}:projected??{x:width/2,y:height/2};
-    let x=p.x+gap,y=p.y-h-gap;if(position==='fixed'){const corner=config?.fixedPosition??'top-right';x=corner.endsWith('right')?width-w-gap:gap;y=corner.startsWith('bottom')?height-h-gap:gap;}else{if(x+w>width-8)x=p.x-w-gap;if(y<8)y=p.y+gap;}
-    element.style.left=Math.max(8,Math.min(width-w-8,x))+'px';element.style.top=Math.max(8,Math.min(height-h-8,y))+'px';
+    let region:Element|undefined;
+    if(context?.kind==='region'){
+      const matches=(node:Element)=>node.getAttribute('data-feature')===context.id&&
+        !node.hasAttribute('data-region-boundary')&&
+        (node.closest('[data-map-inset]')?.getAttribute('data-map-inset')??'main')===(context.viewId??'main');
+      const candidate=target?.closest('[data-feature]');
+      region=candidate&&viewport.contains(candidate)&&matches(candidate)
+        ?candidate:Array.from(viewport.querySelectorAll('[data-feature]')).find(matches);
+    }
+    const nextOwner=region??target;
+    if(owner!==nextOwner)detach();
+    owner=nextOwner;
+    replaceRegionTitle(region??null);
+    if(owner){const ids=new Set((owner.getAttribute('aria-describedby')??'').split(/\s+/).filter(Boolean));ids.add(element.id);owner.setAttribute('aria-describedby',[...ids].join(' '));}
+  }
+  function positionTooltip(currentFrame:MapFrame,config:MapOptions['tooltip'],mode:NonNullable<MapTooltipOptions['position']>,mapAnchor:XY|undefined,clientPointer:XY|undefined,active:()=>boolean){
+    const geometry=tooltipGeometry(viewport,bounds(),currentFrame,config?.outside===true);
+    if(!geometry){hide();return false;}
+    setPortal(geometry.portal);
+    const available=geometry.bounds,maxWidth=Math.min(config?.maxWidth??240,available.right-available.left),maxHeight=available.bottom-available.top;
+    element.style.width='max-content';element.style.maxWidth=maxWidth+'px';element.style.maxHeight=maxHeight+'px';
+    element.style.paddingInline=Math.min(12,maxWidth/4)+'px';element.style.paddingBlock=Math.min(9,maxHeight/4)+'px';
+    element.style.display='block';
+
+    const measured=element.getBoundingClientRect(),size={
+      width:Math.min(maxWidth,measured.width/geometry.scaleX||maxWidth),
+      height:Math.min(maxHeight,measured.height/geometry.scaleY||48),
+    };
+    const localAnchor=mode==='pointer'&&clientPointer?geometry.local(clientPointer.x,clientPointer.y):mapAnchor?geometry.projected(mapAnchor):geometry.center;
+    const suggested=placeTooltip(localAnchor,size,available,config?.offset??12,config?.placement??'auto',mode==='fixed'?config?.fixedPosition??'top-right':undefined);
+    let point=suggested.point;
+    if(config?.positioner){
+      try{
+        const next=config.positioner(Object.freeze({mode,anchor:Object.freeze({...localAnchor}),suggested:Object.freeze({...point}),bounds:Object.freeze({...available}),size:Object.freeze({...size}),side:suggested.side}));
+        if(!active())return false;
+        if(next!==undefined){
+          if(!plainRecord(next)||!Number.isFinite(next.x)||!Number.isFinite(next.y)){error('INVALID_TOOLTIP_POSITION','Expected finite tooltip coordinates.');return false;}
+          point=clampTooltip(next,size,available);
+        }
+      }catch{if(active())error('TOOLTIP_POSITIONER_FAILED','The tooltip positioner failed.');return false;}
+    }
+    element.style.left=point.x+'px';element.style.top=point.y+'px';
+    if(suggested.side)element.setAttribute('data-tooltip-placement',suggested.side);else element.removeAttribute('data-tooltip-placement');
+    return true;
   }
   function show(context:MapItemContext|undefined,anchor:XY|undefined,pointer?:XY,target?:Element,sample?:XY){cancel();inContact=false;generation++;render({context,anchor,pointer,target,sample},generation);}
   function hover(context:MapItemContext|undefined,anchor:XY|undefined,pointer?:XY,target?:Element,sample?:XY){

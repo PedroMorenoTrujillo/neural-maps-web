@@ -36,8 +36,7 @@ const responsive = result.value;
 // responsive.destroy() restores owned presentation and removes subscriptions.
 ```
 
-This API is a presentation subset of Highcharts responsive rules. It does not
-claim complete responsive-option parity or physical device acceptance.
+Responsive rules adapt presentation to the available space. Verify each layout on the devices your application supports.
 
 ## Matching and precedence
 

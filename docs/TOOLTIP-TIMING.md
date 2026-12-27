@@ -1,6 +1,8 @@
 # Tooltip timing and contact · 0.0.2
 
-The optional timing fields follow the Highmaps `TooltipOptions` reference pinned in the Core audit. They do not change the normal compact tooltip content, size or placement.
+Use `tooltip.outside: true` when the anchored tooltip needs to extend past the map. Placement is bounded by the visible browser viewport. A custom positioner receives viewport coordinates in this mode. A point-anchored tooltip follows its anchor as the page scrolls. A pointer-following tooltip closes when the viewport moves. Maps inside a modal keep their tooltips within the map.
+
+Optional timing controls apply to the same compact tooltip used for pointer, touch and keyboard input.
 
 ```ts
 const tooltip: MapTooltipOptions = {
@@ -22,6 +24,26 @@ Accepted options/source/camera/snapshot changes, gesture start, Escape, `hideToo
 
 The same options pass through Angular's existing `MapOptions` contract. No framework-specific timer or duplicate tooltip renderer is required.
 
-`tests/tooltip-timing.test.mjs` uses deterministic clocks and the real controller DOM path to verify deadlines, rapid item changes, cancellation, source/inset/shared contexts, focus/taps, contact and reentry. The optional Chromium acceptance tool verifies actual browser events and layout separately. These tests do not certify physical devices, screen readers or every combination of tooltip behavior. Outside/portal positioning, custom positioners and split panels remain separate work in T04 and parity item19.04 remains partial.
+`tests/tooltip-timing.test.mjs` verifies deadlines, rapid item changes, cancellation, source, inset and shared contexts, focus, taps, contact and reentry with a deterministic clock. The optional Chromium acceptance scripts exercise browser events and layout.
+
+## Tooltip placement
+
+`position: 'point'` anchors the tooltip to the entity in its owning view, including insets. `position: 'pointer'` follows the pointer when available and uses the entity anchor for focus or touch. `position: 'fixed'` places the tooltip at the chosen `fixedPosition` corner. With no explicit position, hover follows the pointer and focus or touch uses the entity anchor.
+
+```ts
+const tooltip: MapTooltipOptions = {
+  position: 'point',
+  placement: 'top',
+  maxWidth: 220,
+  formatter: item => ({
+    title: item.name,
+    lines: [item.availability === 'value' ? String(item.sourceValue) : 'No measurement'],
+  }),
+};
+```
+
+`placement` can prefer a side of the anchor. The tooltip flips to an available side near the edges and fits within the visible portion of the map. It wraps long tokens within `maxWidth`.
+
+`positioner` receives an immutable anchor, suggested position, visible bounds and tooltip size in CSS pixels relative to the map viewport. Returning `undefined` uses the suggestion. The viewport constrains custom coordinates. Invalid coordinates and thrown errors dismiss the tooltip and report an `onError` diagnostic.
 
 Single item content can vary by map, entity kind or layer ID. Set `tooltip.formatter` for the map default, `tooltip.kinds.bubble.formatter` for bubbles and `tooltip.layers.cities.formatter` for a specific layer. Layer formatters take precedence over kind and map formatters. An explicit null searches those same scopes for `nullFormatter` first. Omitted values still use the regular formatter and carry `availability: 'absent'`. Cluster callbacks receive the calculated group and its count. For shared tooltips, `sharedFormatter` continues to receive the complete set of items in the owning view.

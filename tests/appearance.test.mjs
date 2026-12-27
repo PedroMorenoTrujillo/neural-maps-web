@@ -4,6 +4,26 @@ const unwrap=result=>{assert.equal(result.status,'ok',result.diagnostic?.message
 function setup(options={}){const {document,window}=parseHTML('<html><body><div id="map"></div></body></html>'),host=document.getElementById('map'),map=unwrap(createMap(host,data,{data:measurements,...options}));return {document,window,host,map};}
 function pointer(window,target,type,pixel={x:100,y:100}){const event=new window.Event(type,{bubbles:true,cancelable:true});Object.assign(event,{clientX:pixel.x,clientY:pixel.y,pointerType:'mouse'});target.dispatchEvent(event);}
 
+test('polygon-only maps keep formatted titles and restore normal styles after clearing a selection',()=>{
+ const polygons=unwrap(prepareMap({type:'Feature',id:'a',properties:{name:'Area A'},geometry:{type:'Polygon',coordinates:[ring(-5)]}},{source}));
+ const {document}=parseHTML('<html><body><div id="map"></div></body></html>');
+ const host=document.getElementById('map');
+ const map=unwrap(createMap(host,polygons,{data:[{featureId:'a',value:12345.678}]}));
+ const region=host.querySelector('[data-feature="a"]');
+ const formatted=new Intl.NumberFormat('es',{maximumFractionDigits:2}).format(12345.678);
+ assert.equal(region.querySelector('title').textContent,'Area A · '+formatted);
+ map.select('a');
+ assert.equal(region.getAttribute('data-region-state'),'selected');
+ assert.ok(host.querySelector('[data-map-selected-outline]'));
+ map.select(null);
+ unwrap(map.setCamera({panX:4,panY:6,zoom:1.2}));
+ assert.equal(host.querySelector('[data-feature="a"]'),region);
+ assert.equal(region.getAttribute('data-region-state'),'normal');
+ assert.equal(region.querySelector('title').textContent,'Area A · '+formatted);
+ assert.equal(host.querySelector('[data-map-selected-outline]'),null);
+ map.destroy();
+});
+
 test('Neural themes and partial skins are own immutable values independent of source colors and caller metadata',()=>{
  const light=unwrap(resolveMapAppearance()),dark=unwrap(resolveMapAppearance({theme:'dark'})),contrast=unwrap(resolveMapAppearance({theme:'high-contrast'}));assert.equal(light.background,'#f5f8fc');assert.equal(dark.background,'#0b1220');assert.equal(contrast.textColor,'#ffffff');assert.equal(contrast.background,'#000000');assert.equal(unwrap(resolveMapAppearance({theme:'dark'})),dark);
  const input={theme:{base:'dark',surface:'#112233',fontFamily:'"Source Sans",system-ui',extra:{mutable:true}},appearance:{border:{width:3,radius:8},regions:{opacity:.6,dash:[4,2]},regionStyles:{a:{fill:'#abcdef',states:{selected:{stroke:'#fedcba'}}}}}},before=unwrap(resolveMapAppearance(input));assert.equal(before.surface,'#112233');assert.equal(before.fontFamily,'"Source Sans",system-ui');assert.equal(before.borderWidth,3);assert(Object.isFrozen(before));assert(Object.isFrozen(before.regionStyles.a));assert(Object.isFrozen(before.regions.dash));assert(!Object.isFrozen(input));assert(!Object.isFrozen(input.theme));assert(!Object.isFrozen(input.theme.extra));assert(!Object.isFrozen(input.appearance.regions.dash));input.appearance.regions.dash[0]=8;const after=unwrap(resolveMapAppearance(input));assert.deepEqual(before.regions.dash,[4,2]);assert.deepEqual(after.regions.dash,[8,2]);
@@ -91,4 +111,24 @@ test('region shadow options follow normal and hover states, stay out of split co
  assert.equal(map.getFrame(),frame);
  for(const node of host.querySelectorAll('[data-region-boundary]'))assert(!node.style.getPropertyValue('filter'));
  map.destroy();
+});
+
+test('keyboard traces symbol geometry and bracket navigation without enabling pointer hover',()=>{
+  const points=unwrap(preparePointLayer([{id:'focus',coordinate:[0,0],value:10,symbol:'diamond'}],{id:'sites',type:'point'}));
+  const {host,map,window}=setup({pointLayers:[points],appearance:{pointHover:false}});
+  const target=host.querySelector('[data-point="focus"]');
+  target.dispatchEvent(new window.Event('focusin',{bubbles:true}));
+  const ring=target.querySelector('[data-map-shape-focus]');
+  assert.equal(ring.localName,'path');
+  assert.equal(ring.getAttribute('d'),target.querySelector('[data-point-symbol]').getAttribute('d'));
+  assert.equal(ring.getAttribute('pointer-events'),'none');
+  assert.doesNotMatch(map.exportSvg(),/data-map-shape-focus/);
+  target.dispatchEvent(new window.Event('focusout',{bubbles:true}));
+  assert.equal(target.querySelector('[data-map-shape-focus]'),null);
+  const surface=host.querySelector('.nm-map-surface');
+  surface.dispatchEvent(Object.assign(new window.Event('keydown',{bubbles:true,cancelable:true}),{key:']'}));
+  assert.equal(host.querySelector('[data-point-hover] path').getAttribute('d'),ring.getAttribute('d'));
+  surface.dispatchEvent(new window.Event('focusout',{bubbles:true}));
+  assert.equal(host.querySelector('[data-point-hover]'),null);
+  map.destroy();
 });

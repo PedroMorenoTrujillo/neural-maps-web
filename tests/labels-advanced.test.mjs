@@ -13,6 +13,52 @@ test('accepted scene is shared by painting and repeated exports without reinvoki
  let calls=0;const s=setup(t,{labels:{allowOverlap:true,formatter:c=>{calls++;return c.name;}}});assert.equal(calls,2);s.map.exportSvg();s.map.exportSvg();s.map.select('land');assert.equal(calls,2);unwrap(s.map.setCamera({zoom:1.1,panX:0,panY:0}));assert.equal(calls,4);s.map.exportSvg();assert.equal(calls,4);
 });
 
+test('multiple labels share source context and place independently with stable identities',t=>{
+ const calls=[],rich={lines:[{runs:[{text:'Value <0>',fontWeight:'bold'}]}]};
+ const {map}=setup(t,{data:[{featureId:'land',value:0}],labels:{allowOutside:true,resolve:context=>{
+   calls.push(context.id);
+   if(context.id!=='land')return undefined;
+   return [
+     {id:'name',positions:['above'],format:'{name}',fontSize:15,priority:1000},
+     {id:'value',positions:['below'],text:rich,fontSize:10,priority:999},
+   ];
+ }}});
+ const scene=()=>unwrap(getMapLabels(map.getFrame()));
+ const first=scene(),labels=first.labels.filter(label=>label.context.id==='land');
+ assert.equal(labels.length,2);
+ const name=labels.find(label=>label.labelId==='name'),value=labels.find(label=>label.labelId==='value');
+ assert.equal(name.text,'Land');assert.equal(value.text,'Value <0>');
+ assert.equal(name.context,value.context);assert.equal(value.context.sourceValue,0);
+ assert(name.y<value.y);assert.equal(name.fontSize,15);assert.equal(value.fontSize,10);
+ const legacy=first.labels.find(label=>label.context.id==='island');
+ assert.equal(legacy.id,JSON.stringify(['region',undefined,'island']));assert.equal(legacy.labelId,undefined);
+ rich.lines[0].runs[0].text='Changed by caller';
+ const svg=parseHTML(map.exportSvg()).document;
+ assert.equal(svg.querySelectorAll('[data-map-label]').length,3);
+ const spans=svg.querySelectorAll('[data-map-label] tspan');
+ assert.ok(spans.length>=3);
+ for(const span of spans)assert.equal(span.getAttribute('dominant-baseline'),'middle');
+ assert([...svg.querySelectorAll('tspan')].some(node=>node.textContent==='Value <0>'));
+ assert.equal(calls.filter(id=>id==='land').length,1);
+ unwrap(map.setCamera({zoom:1.1,panX:0,panY:0}));
+ assert.deepEqual(scene().labels.filter(label=>label.context.id==='land').map(label=>label.id),labels.map(label=>label.id));
+});
+
+test('multiple label candidates are bounded and invalid variants retain the accepted map',t=>{
+ const variants=Array.from({length:3},(_,index)=>({id:'variant-'+index,text:'Text '+index,positions:['above']}));
+ const {map}=setup(t,{labels:{allowOutside:true,allowOverlap:true,maxCandidates:2,resolve:context=>context.id==='land'?variants:[]}});
+ const before=map.getFrame(),candidate=unwrap(getMapLabels(before));
+ assert.equal(candidate.candidateCount,2);assert.equal(candidate.candidateLimitReached,true);
+ assert.deepEqual(candidate.labels.map(label=>label.labelId),['variant-0','variant-1']);
+ let read=0;const accessor={get id(){read++;return 'bad';}};
+ for(const invalid of [[{id:'duplicate'},{id:'duplicate'}],[accessor],Array.from({length:17},(_,i)=>({id:'too-many-'+i}))]){
+   const result=map.updateOptions({labels:{resolve:()=>invalid}});
+   assert.equal(result.status,'invalid');assert.equal(result.diagnostic.code,'INVALID_LABEL_OPTIONS');
+   assert.equal(map.getFrame(),before);
+ }
+ assert.equal(read,0);
+});
+
 test('root units preserve physical font size and root source anchors in a tiny inset while default view units stay compatible',()=>{
  const options={width:800,height:480,projection:'equirectangular',insets:[inset],labels:{units:'root',allowOverlap:true,allowOutside:true,fontSize:12,offset:{x:5,y:2},rotation:15,connector:{strokeWidth:2},formatter:c=>({lines:[{runs:[{text:c.name,fontSize:18}]}]})}},frame=unwrap(planWebMap(data,options)),child=frame.insets[0],scale=(child.bounds.right-child.bounds.left)/child.frame.width,label=unwrap(getMapLabels(child.frame,undefined,'islands')).labels[0];near(scale,.25);near(label.fontSize*scale,12);near(label.renderedLines[0].runs[0].fontSize*scale,18);near(label.connectorStyle.strokeWidth*scale,2);const sourceAnchor=child.frame.baseFeatures[0].anchor,t=child.frame.viewTransform,root=mapViewPixel(frame,'islands',{x:sourceAnchor.x*t.scale+t.offsetX,y:sourceAnchor.y*t.scale+t.offsetY});near(label.rootAnchor.x,root.x);near(label.rootAnchor.y,root.y);assert.equal(label.context.viewId,'islands');assert.equal(label.sourceViewId,'islands');
  const legacy=unwrap(planWebMap(data,{...options,labels:{fontSize:12,allowOutside:true}})),legacyLabel=unwrap(getMapLabels(legacy.insets[0].frame,undefined,'islands')).labels[0];near(legacyLabel.fontSize,12);

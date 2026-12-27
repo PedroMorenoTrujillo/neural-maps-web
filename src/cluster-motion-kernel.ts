@@ -11,8 +11,10 @@ export function matchClusterMotion(previous:readonly ClusterMotionGlyph[],target
  const oldByKey=new Map(previous.map((glyph,index)=>[glyph.key,index])),targetKeys=new Set(target.map(glyph=>glyph.key));
  type MemberIndex=Map<string,Map<string,number[]>>;const membership:MemberIndex=new Map(),nextMembers:MemberIndex=new Map();
  function indexGlyph(index:MemberIndex,glyph:ClusterMotionGlyph,position:number){let layer=index.get(glyph.point.layerId);if(!layer){layer=new Map();index.set(glyph.point.layerId,layer);}for(const id of glyph.point.memberIds){visit();const found=layer.get(id);if(found)found.push(position);else layer.set(id,[position]);}}
- for(const [index,glyph]of previous.entries())indexGlyph(membership,glyph,index);
- for(const [index,glyph]of target.entries())indexGlyph(nextMembers,glyph,index);
+ // An exact identity already owns all its original members. Only changed
+ // clusters need fan-out/fan-in lookups on each intermediate camera frame.
+ for(const [index,glyph]of previous.entries())if(!targetKeys.has(glyph.key))indexGlyph(membership,glyph,index);
+ for(const [index,glyph]of target.entries())if(!oldByKey.has(glyph.key))indexGlyph(nextMembers,glyph,index);
  function center(glyph:ClusterMotionGlyph,others:readonly ClusterMotionGlyph[],index:MemberIndex):Readonly<{x:number;y:number;radius:number}>|undefined{let weight=0,x=0,y=0,radius=0;for(const id of glyph.point.memberIds){visit();for(const found of index.get(glyph.point.layerId)?.get(id)??[]){visit();const other=others[found]!,w=other.alpha;if(w<=0)continue;weight+=w;x+=other.x*w;y+=other.y*w;radius+=other.radius*w;}}return weight?{x:x/weight,y:y/weight,radius:radius/weight}:undefined;}
  const tracks:ClusterMotionTrack[]=[];
  for(const glyph of target){visit();const found=oldByKey.get(glyph.key),old=found===undefined?undefined:previous[found],origin=old?pose(old):center(glyph,previous,membership);tracks.push({key:glyph.key,point:glyph.point,from:old?pose(old):{...(origin??pose(glyph)),alpha:0},to:pose(glyph)});}

@@ -43,6 +43,22 @@ test('explicit play schedules bounded notes with fades and panning; callbacks oc
  const s=setup(t),notes=[],states=[],player=unwrap(createSonification(s.map,{onNote:event=>notes.push(event),onState:state=>states.push(state)}));unwrap(await player.play());assert.equal(s.contexts.length,1);const context=s.contexts[0];assert.equal(context.resumeCalls,1);assert.equal(context.oscillators.length,1);assert.equal(notes.length,0);assert.equal(player.getState().status,'playing');assert.equal(context.oscillators[0].type,'sine');assert.equal(context.oscillators[0].frequency.calls[0].value,220);assert(context.gains[0].gain.calls.some(call=>call.kind==='ramp'&&call.value===0));assert.equal(context.panners[0].pan.calls[0].value,0);
  s.clock.tick(19);assert.equal(notes.length,0);s.clock.tick(2);assert.deepEqual(notes.map(event=>event.id),['zero']);s.clock.tick(400);assert.deepEqual(notes.map(event=>event.id),['zero','ten']);assert.equal(player.getState().status,'finished');assert.equal(player.getState().emittedCount,2);assert.equal(player.getState().positionMs,player.getTimeline().durationMs);assert.equal(s.clock.tasks.size,0);assert(context.gains.every(node=>node.disconnected));assert.equal(context.closeCalls,0);player.destroy();assert.equal(context.closeCalls,1);assert(states.some(state=>state.status==='finished'));
 });
+test('a native oscillator end disconnects its note before the next timer and stays safe through disposal', async t => {
+ const {map,clock,contexts}=setup(t);
+ const player=unwrap(createSonification(map));
+ unwrap(await player.play());
+ const context=contexts[0], oscillator=context.oscillators[0], ended=oscillator.onended;
+ clock.tick(21);
+ assert.equal(typeof ended,'function');
+ ended();
+ assert.equal(oscillator.onended,null);
+ assert.equal(oscillator.disconnected,true);
+ assert.equal(context.gains[0].disconnected,true);
+ assert.equal(context.panners[0].disconnected,true);
+ player.destroy();
+ assert.equal(clock.tasks.size,0);
+ assert.equal(context.closeCalls,1);
+});
 test('pause/resume hold position, cancel future notes and do not announce a resumed partial note twice',async t=>{
  const s=setup(t),notes=[],player=unwrap(createSonification(s.map,{timeline:{missing:'rest'},onNote:event=>notes.push(event.id)}));unwrap(await player.play());s.clock.tick(60);player.pause();const position=player.getState().positionMs;assert(position>0);assert.equal(player.getState().status,'paused');assert.equal(s.clock.tasks.size,0);assert(s.contexts[0].gains.every(node=>node.disconnected));s.clock.tick(1000);assert.equal(player.getState().positionMs,position);assert.deepEqual(notes,['zero']);unwrap(await player.resume());s.clock.tick(1000);assert.deepEqual(notes,['zero','missing','ten']);assert.equal(player.getState().emittedCount,3);assert.equal(player.getState().status,'finished');player.stop();assert.equal(player.getState().status,'idle');assert.equal(player.getState().positionMs,0);assert.equal(player.getState().emittedCount,0);assert.equal((await player.resume()).status,'invalid');
 });
